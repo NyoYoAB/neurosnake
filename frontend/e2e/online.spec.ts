@@ -179,6 +179,20 @@ test('progression: an online life earns server XP, shown on death and in the mat
   }).toPass({ timeout: 90_000 })
   await expect(page.getByTestId('death-xp')).toHaveText(/^\+\d+ XP$/)
   const gained = Number((await page.getByTestId('death-xp').textContent())!.replace(/\D/g, ''))
+  // how rewards render: whether this short life earned one depends on the day's missions, so feed the
+  // client's award handler a sample (the server side is covered by test_awards_reach_the_player_over_the_socket)
+  await page.evaluate(() =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).__neurosnake.net.onAward({
+      missions: [{ title: 'Play 3 online lives', reward: 40 }],
+      achievements: [{ key: 'first_blood', name: 'First Blood' }],
+      level: 2,
+      levelUp: true,
+    }),
+  )
+  await expect(page.getByTestId('awards')).toContainText('First Blood')
+  await expect(page.getByTestId('awards')).toContainText('Play 3 online lives')
+  await expect(page.getByTestId('awards')).toContainText('Level 2')
   await page.getByTestId('to-menu').click()
   // the menu loads the server's record: level chip, then the history with this life on top
   await expect(page.getByTestId('level-chip')).toContainText('Lv 1')
@@ -187,6 +201,13 @@ test('progression: an online life earns server XP, shown on death and in the mat
   const row = page.getByTestId('history-table').locator('tbody tr').first()
   await expect(row).toContainText(`+${gained}`)
   await expect(row).toContainText('Quick')
+  // today's missions and the achievement list, as the server reports them
+  await expect(page.getByTestId('chip-missions')).toHaveText(/^[0-3]\/3$/)
+  await page.getByTestId('tab-missions').click()
+  await expect(page.getByTestId('mission')).toHaveCount(3)
+  await expect(page.getByTestId('missions')).toContainText('midnight UTC')
+  await page.getByTestId('tab-achievements').click()
+  await expect(page.getByTestId('achievement')).toHaveCount(13)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('history')).toBeHidden()
 })

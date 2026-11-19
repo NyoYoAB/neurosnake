@@ -1,3 +1,4 @@
+import type { Award } from './net/api'
 import { Application } from 'pixi.js'
 import { Audio } from './audio'
 import { Input } from './input'
@@ -100,6 +101,7 @@ export class GameClient {
   focusId: number | null = null
   private listeners = new Set<(h: HudState) => void>()
   private deathListeners = new Set<(d: DeathInfo) => void>()
+  private awardListeners = new Set<(a: Award) => void>()
   private fps = 60
   private hudTimer = 0
   private feed: HudState['feed'] = []
@@ -172,6 +174,11 @@ export class GameClient {
     return () => this.listeners.delete(fn)
   }
 
+  onAward(fn: (a: Award) => void): () => void {
+    this.awardListeners.add(fn)
+    return () => this.awardListeners.delete(fn)
+  }
+
   onDeath(fn: (d: DeathInfo) => void): () => void {
     this.deathListeners.add(fn)
     return () => this.deathListeners.delete(fn)
@@ -213,6 +220,13 @@ export class GameClient {
       view: () => this.viewHalfSize(),
     })
     net.onStatus = () => this.emitHud()
+    net.onAward = (a) => {
+      for (const m of a.missions) this.pushFeed(`Mission complete: ${m.title} (+${m.reward} XP)`)
+      for (const x of a.achievements) this.pushFeed(`Achievement unlocked: ${x.name}`)
+      if (a.levelUp) this.pushFeed(`Level up! You are now level ${a.level}`)
+      this.audio.evolve()
+      for (const fn of this.awardListeners) fn(a)
+    }
     this.session = net
     this.focusId = null
     this.mode = 'connecting'
@@ -259,6 +273,7 @@ export class GameClient {
     }
     this.focusId = null
     this.mode = 'menu'
+    this.feed = [] // game messages do not belong over the menu
     this.audio.boost(false)
     this.wasBoosting = false
     this.emitHud()

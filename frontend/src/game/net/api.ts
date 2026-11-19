@@ -93,6 +93,31 @@ export function topScores(period: 'day' | 'week' | 'all'): Promise<{ period: str
   return call(`/api/leaderboard?period=${period}`)
 }
 
+export interface Mission {
+  key: string
+  title: string
+  progress: number
+  goal: number
+  reward: number
+  done: boolean
+}
+
+export interface AchievementState {
+  key: string
+  name: string
+  desc: string
+  unlocked: boolean
+  at: string | null
+}
+
+/** Rewards the server decided after a life: completed missions, new achievements, level-ups. */
+export interface Award {
+  missions: { title: string; reward: number }[]
+  achievements: { key: string; name: string }[]
+  level: number
+  levelUp: boolean
+}
+
 export interface Profile {
   name: string | null
   games: number
@@ -104,6 +129,10 @@ export interface Profile {
   levelXp: number
   levelNeed: number
   recent: { mode: string; maxMass: number; kills: number; seconds: number; bestRank: number; xp: number; at: string | null }[]
+  /** today's three missions (UTC day) and seconds until they renew */
+  missions: Mission[]
+  missionsReset: number
+  achievements: AchievementState[]
   /** username when this identity has an account */
   account: string | null
 }
