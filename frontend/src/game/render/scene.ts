@@ -54,6 +54,7 @@ export class Scene {
   private hud = new Container()
   private motes: { s: Sprite; x: number; y: number; z: number }[] = []
   private minimap = new Graphics()
+  private moteLayer!: Container
   private boundary = new Graphics()
   private foodSprites: Sprite[] = []
   private decor: Decor[] = []
@@ -76,7 +77,7 @@ export class Scene {
     this.buildDecor()
     this.drawBoundary()
     this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.foodLayer, this.snakeLayer, this.particles.layer)
-    const moteLayer = new Container()
+    const moteLayer = (this.moteLayer = new Container())
     moteLayer.blendMode = 'add'
     const rng = new Rng(99)
     for (let i = 0; i < 110; i++) {
@@ -253,6 +254,10 @@ export class Scene {
     this.floor.tint = lerpColor(this.floor.tint as number, shade(biome.color, 1.6), Math.min(1, dt * 1.5))
 
     const viewR = Math.hypot(sw, sh) / 2 / z + 40
+    // low quality skips the big full-screen additive layers (fill-rate bound on weak GPUs)
+    const lite = this.settings.quality === 0
+    this.nebula.visible = !lite
+    this.moteLayer.visible = !lite
 
     // ---- decor ----
     for (const d of this.decor) {
@@ -341,7 +346,7 @@ export class Scene {
     this.particles.update(dt)
 
     // ---- ambient motes (parallax, biome-tinted) ----
-    for (const m of this.motes) {
+    for (const m of lite ? [] : this.motes) {
       const px = (((m.x * sw - this.cam.x * z * m.z) % sw) + sw) % sw
       const py = (((m.y * sh - this.cam.y * z * m.z + Math.sin(t * 0.3 + m.x * 10) * 20) % sh) + sh) % sh
       m.s.x = px

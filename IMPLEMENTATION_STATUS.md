@@ -51,12 +51,14 @@ E2E coverage: menu with live arena, mouse steering converges to the aimed headin
 **Measured performance**
 - Simulation: 20 bots plus the player cost **< 8 ms per tick** (enforced by a unit test; the 20 Hz budget is 50 ms).
 - Browser (Chromium with GPU, 1366×820 and 1400×850): **60 FPS**, sim tick rate **20.0 Hz** during unscripted play.
-- Headless Chromium *without* GPU flags renders on the CPU (~10 FPS). CI therefore asserts the simulation's real-time tick rate rather than FPS.
+- GPU-less browser (`--disable-gpu`, like GitHub runners): **23 FPS** at low quality, sim still **20.1 Hz**. CI asserts the real-time tick rate; FPS is gated only with `E2E_GPU=1`.
+- **Adaptive quality:** sustained FPS under 40 drops glow quality, and under 30 drops render resolution to 1×. Low quality skips full-screen nebula and mote layers. FPS above 57 restores the user setting.
 
 **Bugs found by testing and fixed:**
 1. React StrictMode unmounted the game before Pixi finished `init()`, which crashed `destroy()`.
 2. Events raised outside `step()` were silently dropped. They are now queued for the next tick.
 3. Duplicate bot names appeared on the leaderboard.
+4. The first CI run failed: GPU-less runners timed out because every frame was fill-rate bound, and the sim lost ticks after its 0.25 s per-frame catch-up cap. Fixed with adaptive quality, a lighter low-quality mode, and full sim catch-up (capped at 1 s). Reproduced and verified locally with `CI=1 E2E_NO_GPU=1 npx playwright test --retries=0`.
 
 ## Pending (next stories)
 

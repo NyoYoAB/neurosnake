@@ -94,6 +94,9 @@ export class GameClient {
 
   applySettings(s: UserSettings): void {
     if (!this.scene) return
+    const res = s.quality === 0 ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+    if (this.app.renderer.resolution !== res) this.app.renderer.resize(this.app.screen.width, this.app.screen.height, res)
+    this.userQuality = s.quality
     this.scene.settings = { quality: s.quality, showNames: s.showNames, minimap: s.minimap }
     this.audio.setVolume(s.volume)
     this.audio.setMusic(s.music)
@@ -192,6 +195,28 @@ export class GameClient {
     if (this.hudTimer > 0.15) {
       this.hudTimer = 0
       this.emitHud()
+    }
+    this.adaptQuality(dt)
+  }
+
+  private perfTimer = 0
+  private userQuality = 2
+
+  /**
+   * Weak devices (or GPU-less browsers) degrade gracefully: sustained low FPS
+   * first drops glow layers, then the render resolution. Saved settings are untouched.
+   */
+  private adaptQuality(dt: number): void {
+    this.perfTimer += dt
+    if (this.perfTimer < 2.5) return
+    this.perfTimer = 0
+    const sc = this.scene
+    if (this.fps < 40 && sc.settings.quality > 0) {
+      sc.settings = { ...sc.settings, quality: sc.settings.quality - 1 }
+    } else if (this.fps < 30 && this.app.renderer.resolution > 1) {
+      this.app.renderer.resize(this.app.screen.width, this.app.screen.height, 1)
+    } else if (this.fps > 57 && sc.settings.quality < this.userQuality) {
+      sc.settings = { ...sc.settings, quality: sc.settings.quality + 1 }
     }
   }
 

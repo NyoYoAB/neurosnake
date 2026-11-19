@@ -39,7 +39,8 @@ export class LocalSession {
 
   /** Advance by real elapsed time; returns events produced by all ticks run. */
   update(dt: number, control: ((s: Snake) => void) | null): GameEvent[] {
-    this.acc += Math.min(dt, 0.25)
+    // catch up fully on slow frames (sim is cheap), but never more than 1 s at once
+    this.acc = Math.min(this.acc + dt, 1)
     const out: GameEvent[] = []
     while (this.acc >= DT) {
       this.acc -= DT

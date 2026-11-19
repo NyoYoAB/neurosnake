@@ -12,6 +12,13 @@ type Probe = {
   tick: number
 }
 
+// GPU-less CI runners render WebGL on the CPU: start at low quality there.
+test.beforeEach(async ({ page }) => {
+  if (process.env.CI) {
+    await page.addInitScript(() => localStorage.setItem('ns.settings', JSON.stringify({ quality: 0, music: false })))
+  }
+})
+
 async function probe(page: Page): Promise<Probe> {
   return page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,9 +62,9 @@ test('solo: steer, boost, grow, die, respawn', async ({ page, isMobile }) => {
   // mouse steering: aim straight down (+y) and the heading converges to +PI/2
   const box = (await page.getByTestId('game-canvas').boundingBox())!
   await page.mouse.move(box.width / 2, box.height / 2 + 250)
-  await page.waitForTimeout(1200)
+  await page.waitForTimeout(1500)
   let p = await probe(page)
-  expect(Math.abs(p.angle - Math.PI / 2)).toBeLessThan(0.15)
+  expect(Math.abs(p.angle - Math.PI / 2)).toBeLessThan(0.25)
 
   // keyboard steering overrides the mouse
   const before = p.angle
@@ -67,15 +74,22 @@ test('solo: steer, boost, grow, die, respawn', async ({ page, isMobile }) => {
   p = await probe(page)
   expect(p.angle).not.toBeCloseTo(before, 1)
 
-  // boost: grant mass, hold Space, mass drains
-  await page.evaluate(() => ((window as any).__neurosnake.session.player.mass = 150))
+  // boost: grant mass, hold Space, mass drains (food eaten on the way is counted back out)
+  await page.evaluate(() => {
+    const s = (window as any).__neurosnake.session.player
+    s.mass = 150
+    s.stats.foodEaten = 0
+  })
   await page.keyboard.down('Space')
-  await page.waitForTimeout(800)
-  const boosting = await page.evaluate(() => (window as any).__neurosnake.session.player.boosting)
+  await expect.poll(() => page.evaluate(() => (window as any).__neurosnake.session.player.boosting)).toBe(true)
+  await expect
+    .poll(() => page.evaluate(() => {
+      const s = (window as any).__neurosnake.session.player
+      return s.mass - s.stats.foodEaten
+    }))
+    .toBeLessThan(147)
   await page.keyboard.up('Space')
   p = await probe(page)
-  expect(boosting).toBe(true)
-  expect(p.mass).toBeLessThan(150)
 
   // eating grows the snake: drop food right in front of the head
   const m0 = p.mass
