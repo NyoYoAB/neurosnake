@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GameClient, type DeathInfo, type HudState, type UserSettings } from './game/client'
-import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount } from './game/net/api'
+import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount, type Profile } from './game/net/api'
 import { AccountModal } from './ui/AccountModal'
+import { HistoryModal } from './ui/HistoryModal'
 import { ConnectionOverlay } from './ui/ConnectionOverlay'
 import { DeathScreen } from './ui/DeathScreen'
 import { Hud } from './ui/Hud'
@@ -30,6 +31,8 @@ export function App() {
   const [fatal, setFatal] = useState<string | null>(null)
   const [account, setAccount] = useState<string | null>(storedAccount)
   const [showAccount, setShowAccount] = useState(false)
+  const [progress, setProgress] = useState<Profile | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
 
   useEffect(() => {
     const c = new GameClient()
@@ -61,25 +64,31 @@ export function App() {
 
   const mode = hud?.mode ?? 'menu'
 
-  // once the server is reachable, confirm the stored session (it may have been signed out elsewhere)
+  // whenever the menu shows with the server reachable: load level and history, and confirm the stored
+  // session (it may have been signed out elsewhere). The death screen to menu trip refreshes it after a game.
+  const inMenu = mode === 'menu'
   useEffect(() => {
-    if (!server.online || !account) return
+    if (!server.online || !inMenu) return
     let alive = true
     myProfile()
       .then((p) => {
-        if (!alive || !p) return
-        syncAccount(p.account)
-        setAccount(p.account)
+        if (!alive) return
+        setProgress(p)
+        if (p) {
+          syncAccount(p.account)
+          setAccount(p.account)
+        }
       })
       .catch((e: unknown) => {
         if (!alive || !(e instanceof ApiError) || e.status !== 401) return
+        setProgress(null)
         syncAccount(null)
         setAccount(null)
       })
     return () => {
       alive = false
     }
-  }, [server.online, account])
+  }, [server.online, inMenu, account])
 
   // poll server health while the menu is open, so online buttons reflect reality
   useEffect(() => {
@@ -177,6 +186,8 @@ export function App() {
               onSettings={() => setShowSettings(true)}
               account={account}
               onAccount={() => setShowAccount(true)}
+              progress={progress}
+              onHistory={() => setShowHistory(true)}
             />
           )}
           {hud.net && <ConnectionOverlay net={hud.net} mode={mode} onMenu={backToMenu} />}
@@ -192,6 +203,7 @@ export function App() {
               onMenu={backToMenu}
             />
           )}
+          {showHistory && progress && <HistoryModal progress={progress} account={account} onClose={() => setShowHistory(false)} />}
           {showAccount && (
             <AccountModal
               account={account}

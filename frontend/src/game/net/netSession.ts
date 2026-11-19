@@ -37,6 +37,8 @@ export class NetSession {
   onStatus: (s: NetStatus, err: string | null) => void = () => {}
   /** called with the death report just before the death event is delivered */
   onDead: (d: DeadInfo) => void = () => {}
+  /** the server's report on our last death */
+  lastDead: DeadInfo | null = null
 
   private ws: WebSocket | null = null
   private buffer: Snapshot[] = []
@@ -216,6 +218,7 @@ export class NetSession {
       p.stats.maxMass = Math.max(p.stats.maxMass, dead.maxMass)
       p.stats.bestRank = dead.bestRank
       p.stats.bornTick = this.world.tick - dead.seconds / DT
+      this.lastDead = dead
       this.onDead(dead)
     }
     return events
