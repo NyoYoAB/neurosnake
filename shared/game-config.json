@@ -13,9 +13,9 @@
   "snake": {
     "startMass": 12,
     "baseSpeed": 220,
-    "boostMultiplier": 2.0,
+    "boostMultiplier": 2,
     "boostMinMass": 18,
-    "boostDrainBase": 2.0,
+    "boostDrainBase": 2,
     "boostDrainPerMass": 0.012,
     "baseTurnRate": 4.6,
     "turnMassFalloff": 900,
@@ -32,11 +32,89 @@
     "spawnShieldTicks": 40
   },
   "stages": [
-    { "id": 1, "name": "Hatchling", "mass": 0 },
-    { "id": 2, "name": "Hunter", "mass": 60 },
-    { "id": 3, "name": "Predator", "mass": 220 },
-    { "id": 4, "name": "Titan", "mass": 650 },
-    { "id": 5, "name": "Leviathan", "mass": 1600 }
+    {
+      "id": 1,
+      "name": "Hatchling",
+      "mass": 0
+    },
+    {
+      "id": 2,
+      "name": "Hunter",
+      "mass": 60
+    },
+    {
+      "id": 3,
+      "name": "Predator",
+      "mass": 220
+    },
+    {
+      "id": 4,
+      "name": "Titan",
+      "mass": 650
+    },
+    {
+      "id": 5,
+      "name": "Leviathan",
+      "mass": 1600
+    }
   ],
-  "bots": { "count": 20 }
+  "bots": {
+    "count": 20
+  },
+  "classes": [
+    {
+      "id": 0,
+      "key": "viper",
+      "name": "Viper",
+      "ability": "Strike Dash",
+      "blurb": "Fast and agile. Dash at 2.6× speed without burning mass.",
+      "cooldown": 8,
+      "duration": 1.2,
+      "speedMult": 2.6,
+      "turnBonus": 0.1
+    },
+    {
+      "id": 1,
+      "key": "phantom",
+      "name": "Phantom",
+      "ability": "Phase Shift",
+      "blurb": "Become intangible: slip through bodies, and your body cannot kill.",
+      "cooldown": 12,
+      "duration": 1.6
+    },
+    {
+      "id": 2,
+      "key": "titan",
+      "name": "Titan",
+      "ability": "Bulwark",
+      "blurb": "Unbreakable: survive body hits and win every head-on. Boosting costs 25% less.",
+      "cooldown": 14,
+      "duration": 2,
+      "boostDrainMult": 0.75
+    },
+    {
+      "id": 3,
+      "key": "storm",
+      "name": "Storm",
+      "ability": "Surge",
+      "blurb": "Devour every orb within reach in an instant. Larger magnet.",
+      "cooldown": 9,
+      "duration": 0.5,
+      "surgeRadius": 280,
+      "magnetMult": 1.3
+    },
+    {
+      "id": 4,
+      "key": "venom",
+      "name": "Venom",
+      "ability": "Corrode",
+      "blurb": "Siphon mass from nearby rivals. Your kills leave richer remains.",
+      "cooldown": 12,
+      "duration": 4,
+      "radius": 200,
+      "drainPerSec": 0.05,
+      "siphonRatio": 0.6,
+      "killFoodRatio": 0.9
+    }
+  ]
 }

@@ -17,7 +17,7 @@ function snapshotOf(w: World, known: Set<number>, knownFood: Set<number>, full =
     if (known.has(s.id)) snap.sn.push([s.id, r1(h.x), r1(h.y), s.angle, s.mass, flags])
     else
       (snap.nw ??= []).push({
-        id: s.id, n: s.name, sk: s.skin, bot: s.isBot ? 1 : 0, m: s.mass, a: s.angle, f: flags, k: s.kills,
+        id: s.id, n: s.name, sk: s.skin, bot: s.isBot ? 1 : 0, m: s.mass, a: s.angle, f: flags, k: s.kills, c: s.cls,
         tr: s.trail.flatMap((p) => [r1(p.x), r1(p.y)]), pv: [r1(s.prevX), r1(s.prevY)],
       })
   }

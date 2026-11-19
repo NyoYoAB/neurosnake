@@ -79,6 +79,7 @@ class Player:
     guest_id: str
     name: str
     skin: int
+    cls: int = 0
     vw: float = 1200
     vh: float = 900
     snake: Snake | None = None
@@ -159,7 +160,9 @@ class Room:
         while name in self.used_names:
             name = f"{rng.pick(BOT_NAMES)} {rng.int(2, 99)}"
         self.used_names.add(name)
-        s = w.spawn_snake(name, rng.int(0, SKIN_COUNT - 1), True, mass if mass is not None else S["startMass"] + rng.int(0, 40))
+        s = w.spawn_snake(
+            name, rng.int(0, SKIN_COUNT - 1), True, mass if mass is not None else S["startMass"] + rng.int(0, 40), rng.int(0, 4)
+        )
         s.shield_ticks = 0
         self.brains[s.id] = make_brain(rng)
 
@@ -174,11 +177,11 @@ class Room:
         return name
 
     # ---------- players ----------
-    def join(self, guest_id: str, name: str, skin: int, outbox: Outbox, vw: float, vh: float) -> Player:
+    def join(self, guest_id: str, name: str, skin: int, outbox: Outbox, vw: float, vh: float, cls: int = 0) -> Player:
         """Adds a player, or re-attaches a reconnecting one to their snake."""
         p = self.players.get(guest_id)
         if p is None:
-            p = Player(guest_id=guest_id, name=clean_name(name), skin=skin % SKIN_COUNT)
+            p = Player(guest_id=guest_id, name=clean_name(name), skin=skin % SKIN_COUNT, cls=cls)
             self.players[guest_id] = p
             self._spawn_player(p)
         p.outbox = outbox
@@ -195,28 +198,31 @@ class Room:
             return
         if p.snake is not None:
             self.world.remove_snake(p.snake.id)
-        s = self.world.spawn_snake(self._unique_name(p.name), p.skin, False)
+        s = self.world.spawn_snake(self._unique_name(p.name), p.skin, False, None, p.cls)
         s.meta["guest"] = p.guest_id
         p.snake = s
         p.focus_id = s.id
         p.killer_id = None
         p.pending_dead = None
 
-    def respawn(self, p: Player, name: str, skin: int) -> None:
+    def respawn(self, p: Player, name: str, skin: int, cls: int = 0) -> None:
         if p.snake is not None and p.snake.alive:
             return
         if not p.spawn_bucket.allow():
             return
         p.name = clean_name(name, p.name)
         p.skin = skin % SKIN_COUNT
+        p.cls = cls
         self._spawn_player(p)
 
-    def set_input(self, p: Player, angle: float, boost: bool) -> None:
+    def set_input(self, p: Player, angle: float, boost: bool, ability: bool = False) -> None:
         s = p.snake
         if s is None or not s.alive:
             return
         s.target_angle = wrap_angle(angle)
         s.boost_input = boost
+        if ability:
+            s.ability_input = True  # consumed by the next tick
 
     def disconnect(self, p: Player) -> None:
         p.outbox = None
@@ -391,7 +397,7 @@ class Room:
                 continue
             visible.add(s.id)
             hx, hy = s.trail[0]
-            flags = (1 if s.boosting else 0) | (2 if s.shield_ticks > 0 else 0)
+            flags = (1 if s.boosting else 0) | (2 if s.shield_ticks > 0 else 0) | (4 if s.ability_ticks > 0 else 0)
             if s.id in p.known_snakes:
                 sn.append([s.id, _r1(hx), _r1(hy), round(s.angle, 3), round(s.mass, 1), flags])
             else:
@@ -409,6 +415,7 @@ class Room:
                         "a": round(s.angle, 3),
                         "f": flags,
                         "k": s.kills,
+                        "c": s.cls,
                         "tr": flat,
                         "pv": [_r1(s.prev_x), _r1(s.prev_y)],
                     }
@@ -458,6 +465,7 @@ class Room:
         msg["fo"] = focus.id if focus is not None else None
         if me is not None and me.alive:
             msg["kl"] = me.kills
+            msg["ab"] = [me.ability_cd, me.ability_ticks]
         if p.pending_dead is not None:
             msg["dead"] = p.pending_dead
             p.pending_dead = None

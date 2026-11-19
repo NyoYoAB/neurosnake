@@ -31,6 +31,7 @@ def lone_snake(world: World, mass: float = 12):
 def test_movement_and_turn_limit():
     w = World(1, food_target=0)
     s = lone_snake(w)
+    s.cls = 2  # Titan: no turning bonus
     x0, y0 = s.trail[0]
     s.target_angle = s.angle + math.pi  # ask for a U-turn
     a0 = s.angle

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ARENA_CODE, topScores, type TopEntry } from '../game/net/api'
+import { CLASSES, CLASS_COLORS } from '../game/sim/config'
 import { SKINS } from '../game/sim/skins'
 import { SkinPreview } from './SkinPreview'
 import { cleanName, type LocalProfile } from './prefs'
@@ -27,9 +28,10 @@ interface Props {
 export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings }: Props) {
   const [name, setName] = useState(profile.name)
   const [skin, setSkin] = useState(profile.skin)
+  const [cls, setCls] = useState(profile.cls)
   const [code, setCode] = useState(initialCode)
   const [top, setTop] = useState<TopEntry[] | null>(null)
-  const p = (): LocalProfile => ({ name: cleanName(name), skin })
+  const p = (): LocalProfile => ({ name: cleanName(name), skin, cls })
   const online = server.online === true
   const codeOk = ARENA_CODE.test(code)
 
@@ -157,6 +159,31 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
           )}
         </section>
 
+        <section className="panel classes" aria-label="Class">
+          <h2>Choose your class</h2>
+          <div className="class-grid" role="radiogroup" aria-label="Class">
+            {CLASSES.map((c) => {
+              const col = '#' + CLASS_COLORS[c.id].toString(16).padStart(6, '0')
+              return (
+                <button
+                  key={c.id}
+                  className={'class-card' + (c.id === cls ? ' on' : '')}
+                  style={{ ['--cc' as string]: col }}
+                  role="radio"
+                  aria-checked={c.id === cls}
+                  data-testid={'class-' + c.key}
+                  onClick={() => setCls(c.id)}
+                >
+                  <b>{c.name}</b>
+                  <span className="ab">{c.ability}</span>
+                  <small>{c.blurb}</small>
+                  <span className="cd">{c.cooldown}s cooldown</span>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
         <section className="howto">
           <div className="tip">
             <b>Steer</b>Move the mouse, use <span className="kbd">A</span> <span className="kbd">D</span> /
@@ -170,7 +197,8 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
             <b>Eliminate</b>Make rivals crash their head into your body. Their remains are a feast.
           </div>
           <div className="tip">
-            <b>Evolve</b>Grow through Hatchling, Hunter, Predator, Titan and the legendary Leviathan.
+            <b>Ability</b>Press <span className="kbd">E</span>, <span className="kbd">Shift</span> or right-click (or tap
+            the ability button) to unleash your class power. Grow through five evolution stages.
           </div>
         </section>
 

@@ -19,6 +19,7 @@ class Hello(_Msg):
     token: str = Field(max_length=200)
     name: str = Field(default="", max_length=64)
     skin: int = Field(default=0, ge=0, le=63)
+    cls: int = Field(default=0, ge=0, le=4)
     mode: Literal["quick", "private"] = "quick"
     code: str | None = Field(default=None, max_length=12)
     #: half-size of the client's visible area in world units
@@ -32,6 +33,8 @@ class Input(_Msg):
     t: Literal["in"]
     a: float = Field(ge=-10, le=10)
     b: bool = False
+    #: use the class ability
+    x: bool = False
 
     @field_validator("a")
     @classmethod
@@ -45,6 +48,7 @@ class Spawn(_Msg):
     t: Literal["spawn"]
     name: str = Field(default="", max_length=64)
     skin: int = Field(default=0, ge=0, le=63)
+    cls: int = Field(default=0, ge=0, le=4)
 
 
 class View(_Msg):

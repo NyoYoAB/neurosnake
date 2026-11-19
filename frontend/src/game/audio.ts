@@ -112,6 +112,20 @@ export class Audio {
     this.noise(0.3, 0.2 * vol, 500)
   }
 
+  /** a distinct cue per class ability */
+  ability(cls: number): void {
+    if (!this.ctx) return
+    if (cls === 0) this.tone(220, 0.25, 'sawtooth', 0.07, 880)
+    else if (cls === 1) this.tone(660, 0.45, 'sine', 0.07, 220)
+    else if (cls === 2) {
+      this.tone(110, 0.5, 'square', 0.05, 90)
+      this.tone(165, 0.5, 'triangle', 0.06)
+    } else if (cls === 3) {
+      this.noise(0.35, 0.08, 1800, 2)
+      this.tone(440, 0.3, 'triangle', 0.05, 1320)
+    } else this.tone(180, 0.6, 'sawtooth', 0.04, 140)
+  }
+
   evolve(): void {
     if (!this.ctx) return
     const notes = [0, 7, 12, 16, 19, 24]

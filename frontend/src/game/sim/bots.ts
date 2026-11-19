@@ -1,4 +1,4 @@
-import { CONFIG, radiusFor } from './config'
+import { CONFIG, PHANTOM, STORM, TITAN, VENOM, VIPER, classOf, radiusFor } from './config'
 import { Rng, wrapAngle } from './rng'
 import type { Snake, World } from './world'
 
@@ -58,8 +58,11 @@ export function botThink(world: World, me: Snake, brain: BotBrain): void {
   // --- goal: best food within sight ---
   let goal = null as number | null
   let bestFood = 0
+  let foodNear = 0
+  const surgeR2 = classOf(STORM).surgeRadius! ** 2
   world.queryFood(h.x, h.y, 360, (f) => {
     const dx = f.x - h.x, dy = f.y - h.y
+    if (dx * dx + dy * dy < surgeR2) foodNear += f.value
     const d = Math.hypot(dx, dy) + 20
     const ahead = Math.cos(Math.atan2(dy, dx) - me.angle)
     const score = (f.value * (1.3 + ahead)) / d
@@ -128,4 +131,15 @@ export function botThink(world: World, me: Snake, brain: BotBrain): void {
   else if (me.mass > 35 && hunting && rng.next() < brain.aggression * 0.5) brain.boostTicks = 10 + rng.int(0, 20)
   else if (me.mass > 25 && currentDanger > 1.2 && rng.next() < 0.25) brain.boostTicks = 6
   me.boostInput = brain.boostTicks > 0
+
+  // --- class ability: simple situational triggers (only fires when off cooldown) ---
+  if (me.abilityCd === 0 && me.abilityTicks === 0) {
+    if (me.cls === VIPER) me.abilityInput = hunting
+    else if (me.cls === PHANTOM || me.cls === TITAN) me.abilityInput = currentDanger > 1.5
+    else if (me.cls === STORM) me.abilityInput = foodNear >= 14
+    else if (me.cls === VENOM) {
+      const vr = classOf(VENOM).radius!
+      me.abilityInput = world.snakes.some((o) => o.alive && o !== me && Math.hypot(o.trail[0].x - h.x, o.trail[0].y - h.y) < vr * 0.8)
+    }
+  }
 }

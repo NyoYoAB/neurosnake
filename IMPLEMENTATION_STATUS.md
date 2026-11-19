@@ -51,6 +51,20 @@ shared/game-config.json     tuning shared with the server
 - **Persistence:** every finished online life is stored (SQLAlchemy async; SQLite locally, Postgres via `NS_DATABASE_URL`). `GET /api/leaderboard?period=day|week|all` (Quick Play only) and `GET /api/me` (profile and last 10 matches).
 - **Operations:** `GET /api/health`, Prometheus-format `GET /metrics` (rooms, players, connections, rejections, tick time per room). The backend can serve the built frontend (`NS_STATIC_DIR`), which was verified in a browser under the strict CSP.
 
+## Done: Phase 3, Classes and abilities (US-03)
+
+Pick a class in the menu (remembered between sessions). Each has a signature ability on **E / Q / Shift / right-click** or the on-screen ability button, a cooldown ring in the HUD, a distinct sound and a visual effect. All tuning is in `shared/game-config.json` (`classes`) and is read by both simulations; the server is authoritative online.
+
+| Class | Ability | Effect | Cooldown | Passive |
+|---|---|---|---|---|
+| Viper | Dash | 1.2 s at 2.6× speed, no mass cost (replaces boost) | 8 s | turns 10% faster |
+| Phantom | Phase | 1.6 s passing through bodies; cannot kill or be hit, cannot be drained (translucent) | 12 s | none |
+| Titan | Bulwark | 2 s immune to body crashes and wins every head-on | 14 s | boost drains 25% less |
+| Storm | Surge | instantly devours all food within 280 units (shockwave) | 9 s | magnet reach ×1.3 |
+| Venom | Corrode | 4 s aura draining 5%/s of mass from rivals within 200 units, absorbing 60% of it | 12 s | its kills leave 90% of the victim's mass instead of 75% |
+
+Bots get a random class and use abilities situationally (Viper dashes when hunting, Phantom and Titan defend when danger is high, Storm surges near rich food, Venom corrodes nearby rivals). Protocol: `cls` in `hello`/`spawn`, `x` in input, flag 4 (ability active) and `c` (class) in snapshots, your own `ab: [cooldown, active]`. The wall still kills everyone; the spawn shield still blocks Venom drain.
+
 ## Done: Deployment, PWA and iOS shell (part of Phase 6)
 
 - **One production image** (`Dockerfile`): Node builds the client, a slim Python image runs the server as a non-root user and serves the client; health check included. `docker-compose.yml` adds PostgreSQL 16 with a read-only, no-new-privileges game container. Secrets come from `.env` (`.env.example` documents them; compose refuses to start without `NS_SECRET` and `POSTGRES_PASSWORD`).
@@ -65,11 +79,11 @@ shared/game-config.json     tuning shared with the server
 | Suite | Command | Result |
 |---|---|---|
 | Typecheck | `npm run typecheck` | clean |
-| Unit (Vitest) | `npm test` | **21/21 passed**: snapshot mirror rebuilds bodies within 0.5 units of the simulation, death-then-drop, full resync, server ranking; RNG determinism, formulas, movement, turn limit, boost drain and drops, eating, evolve event, body kill and credit, death-to-food, wall death, head-on, spawn shield, deterministic bot sim, bots survive and grow, perf budget |
-| Backend (pytest) | `python -m pytest` | **25/25 passed** (adds static serving, cache headers and the CSP): RNG parity with TS, formulas, movement and turn limit, trimming, boost, eating and evolution, wall, body kill credit, spawn shield, bots survive, determinism; tokens (forgery, expiry), name cleaning, room codes, security headers, guest refresh, private room auth, bad hello, forged token, foreign origin, snapshots and input and ping and leaderboard and result recording, two players in a private arena, wrong code, reconnection to the same snake, oversized message |
+| Unit (Vitest) | `npm test` | **29/29 passed** (US-03 adds 8 ability tests: activation, duration and cooldown, Viper dash speed and no cost, Phantom phasing vs. the same fatal crash without it, Titan body immunity and head-on win, Storm surge, Venom drain, richer Venom kills): snapshot mirror rebuilds bodies within 0.5 units of the simulation, death-then-drop, full resync, server ranking; RNG determinism, formulas, movement, turn limit, boost drain and drops, eating, evolve event, body kill and credit, death-to-food, wall death, head-on, spawn shield, deterministic bot sim, bots survive and grow, perf budget |
+| Backend (pytest) | `python -m pytest` | **31/31 passed** (US-03 adds the same ability scenarios in Python plus an ability round trip over the socket) (adds static serving, cache headers and the CSP): RNG parity with TS, formulas, movement and turn limit, trimming, boost, eating and evolution, wall, body kill credit, spawn shield, bots survive, determinism; tokens (forgery, expiry), name cleaning, room codes, security headers, guest refresh, private room auth, bad hello, forged token, foreign origin, snapshots and input and ping and leaderboard and result recording, two players in a private arena, wrong code, reconnection to the same snake, oversized message |
 | Lint | `ruff check` + `ruff format --check` | clean |
-| E2E (Playwright) | `npx playwright test` | **10 passed, 6 skipped by design**, three consecutive runs. It starts the real server on :8011 |
-| Build | `npm run build` | OK, main chunk 584 KB (176 KB gzip) |
+| E2E (Playwright) | `npx playwright test` | **12 passed, 6 skipped by design** (US-03 adds: pick Titan, trigger the ability, see the cooldown, choice persists after reload; desktop and mobile). It starts the real server on :8011 |
+| Build | `npm run build` | OK, main chunk 625 KB (190 KB gzip) |
 
 E2E coverage, online: Quick Play join, server-side steering, ticks streaming; Private Arena create, invite link pre-fills the code, friend joins, both see each other on the live leaderboard, leaving removes the serpent for others; wrong code error; server offline disables online buttons while Solo still works. Offline: menu with live arena, mouse steering converges to the aimed heading, keyboard override, boost drains mass, eating grows the snake, stage HUD updates, death screen, spectate, respawn, 6 s of unscripted play, and touch joystick plus BOOST on a Pixel 7 profile.
 
@@ -92,7 +106,7 @@ E2E coverage, online: Quick Play join, server-side steering, ticks streaming; Pr
 | Phase | Work | Status |
 |---|---|---|
 | 2+ | Several server processes with a Redis room directory (capacity beyond one full room per process); client-side prediction of your own head (today input shows after ping + ~100 ms buffer); binary snapshots; faster input parsing | planned |
-| 3 | Classes (Viper, Phantom, Titan, Storm, Venom) with abilities and cooldowns, evolution upgrade choices, Predator Instinct, mutations, energy storms | planned |
+| 3 | Evolution upgrade choices, Predator Instinct, mutations, energy storms (classes are done in US-03) | planned |
 | 4 | Biome gameplay (hazards, portals), Apex creature event, more creature art, mobile tuning | planned |
 | 5 | Accounts, XP and levels, missions, achievements, cosmetics, seasonal leaderboards, friends, match history | planned |
 | 6 | Hosting and domain/TLS, App Store submission (Apple developer account, signing), dashboards for /metrics | needs owner accounts |

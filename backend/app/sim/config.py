@@ -56,3 +56,12 @@ def stage_for(mass: float) -> int:
         if mass >= s["mass"]:
             stage = s["id"]
     return stage
+
+
+#: serpent classes and abilities (mirrors CLASSES in config.ts)
+CLASSES: list[dict[str, Any]] = CONFIG["classes"]
+VIPER, PHANTOM, TITAN, STORM, VENOM = 0, 1, 2, 3, 4
+
+
+def class_of(cls: int) -> dict[str, Any]:
+    return CLASSES[cls] if 0 <= cls < len(CLASSES) else CLASSES[0]

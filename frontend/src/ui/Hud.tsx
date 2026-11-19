@@ -1,9 +1,10 @@
 import type { HudState } from '../game/client'
+import { CLASS_COLORS } from '../game/sim/config'
 import { SKINS } from '../game/sim/skins'
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0')
 
-export function Hud({ h, onSettings }: { h: HudState; onSettings: () => void }) {
+export function Hud({ h, onSettings, onAbility }: { h: HudState; onSettings: () => void; onAbility: () => void }) {
   const alive = h.mode === 'playing'
   return (
     <>
@@ -101,7 +102,27 @@ export function Hud({ h, onSettings }: { h: HudState; onSettings: () => void }) 
           <span>
             <span className="kbd">Click</span>/<span className="kbd">Space</span> boost
           </span>
+          <span>
+            <span className="kbd">E</span>/<span className="kbd">Shift</span> ability
+          </span>
         </div>
+      )}
+      {alive && (
+        <button
+          className={'ability-btn' + (h.ability.ready >= 1 ? ' ready' : '') + (h.ability.active ? ' active' : '')}
+          style={{ ['--cc' as string]: hex(CLASS_COLORS[h.ability.cls]), ['--p' as string]: String(h.ability.ready) }}
+          data-testid="ability-btn"
+          aria-label={h.ability.ability + ' (' + h.ability.name + ' ability)'}
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            e.preventDefault()
+            onAbility()
+          }}
+        >
+          <span className="ring" />
+          <b>{h.ability.ready >= 1 || h.ability.active ? h.ability.ability : h.ability.seconds + 's'}</b>
+          <small>{h.ability.name}</small>
+        </button>
       )}
       {h.mode !== 'menu' && <div className="fps" data-testid="fps">{h.fps} FPS</div>}
     </>

@@ -12,13 +12,15 @@ npm install
 npm run dev   # open http://localhost:5420
 ```
 
-Controls: mouse to steer, hold click / Space / W to boost. Keyboard: A/D or arrows. Touch: drag to steer, BOOST button.
+Controls: mouse to steer, hold click / Space / W to boost, E / Shift / right-click for your class ability. Keyboard: A/D or arrows. Touch: drag to steer, BOOST and ability buttons.
+
+Classes: Viper (Dash), Phantom (Phase), Titan (Bulwark), Storm (Surge), Venom (Corrode). Pick one in the menu; tuning lives in `shared/game-config.json`.
 
 ## Online play (local)
 
 ```bash
 cd backend
-python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # Windows: .venvScriptspip
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # Windows: .venv\Scripts\pip
 .venv/bin/python -m uvicorn app.main:app --port 8000
 # in another terminal: cd frontend && npm run dev  (proxies /api and /ws to :8000)
 ```

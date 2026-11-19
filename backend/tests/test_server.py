@@ -109,19 +109,21 @@ def test_socket_rejects_foreign_origin(client):
 def test_quick_play_snapshots_input_and_death(client):
     tok = guest(client)
     with client.websocket_connect("/ws") as ws:
-        ws.send_text(json.dumps({"t": "hello", "token": tok, "name": "Neo", "skin": 3, "mode": "quick"}))
+        ws.send_text(json.dumps({"t": "hello", "token": tok, "name": "Neo", "skin": 3, "cls": 0, "mode": "quick"}))
         welcome = json.loads(ws.receive_text())
         assert welcome["t"] == "welcome" and welcome["mode"] == "quick"
         me = welcome["you"]
         first = recv_until(ws, lambda m: m.get("t") == "s")
         assert first.get("full") == 1
         mine = [n for n in first["nw"] if n["id"] == me]
-        assert mine and mine[0]["n"] == "Neo" and len(mine[0]["tr"]) >= 4
+        assert mine and mine[0]["n"] == "Neo" and len(mine[0]["tr"]) >= 4 and mine[0]["c"] == 0
         assert len(first.get("fa", [])) > 10  # food around us
         # subsequent snapshots carry just the head of known snakes
         nxt = recv_until(ws, lambda m: m.get("t") == "s" and any(s[0] == me for s in m["sn"]))
         assert nxt["k"] > first["k"]
-        ws.send_text(json.dumps({"t": "in", "a": 1.0, "b": False}))
+        ws.send_text(json.dumps({"t": "in", "a": 1.0, "b": False, "x": True}))
+        ab = recv_until(ws, lambda m: m.get("t") == "s" and m.get("ab", [0])[0] > 0)
+        assert ab["ab"][1] > 0  # Viper dash running, cooldown started
         ws.send_text(json.dumps({"t": "ping", "c": 123}))
         assert recv_until(ws, lambda m: m.get("t") == "pong")["c"] == 123
         lb = recv_until(ws, lambda m: m.get("t") == "s" and "lb" in m)

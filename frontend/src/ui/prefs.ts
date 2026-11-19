@@ -20,14 +20,20 @@ export function saveSettings(s: UserSettings): void {
 export interface LocalProfile {
   name: string
   skin: number
+  /** serpent class id (0-4) */
+  cls: number
 }
 
 export function loadProfile(): LocalProfile {
   try {
     const p = JSON.parse(localStorage.getItem(PROFILE) ?? '{}')
-    return { name: typeof p.name === 'string' ? p.name : '', skin: Number.isInteger(p.skin) ? p.skin : 0 }
+    return {
+      name: typeof p.name === 'string' ? p.name : '',
+      skin: Number.isInteger(p.skin) ? p.skin : 0,
+      cls: Number.isInteger(p.cls) && p.cls >= 0 && p.cls <= 4 ? p.cls : 0,
+    }
   } catch {
-    return { name: '', skin: 0 }
+    return { name: '', skin: 0, cls: 0 }
   }
 }
 
