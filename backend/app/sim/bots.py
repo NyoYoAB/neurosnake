@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .config import WORLD_RADIUS, radius_for
+from .config import PHANTOM, STORM, TITAN, VENOM, VIPER, WORLD_RADIUS, class_of, radius_for
 from .rng import Rng, wrap_angle
 from .world import Snake, World
 
@@ -67,8 +67,12 @@ def bot_think(world: World, me: Snake, brain: BotBrain) -> None:
 
     goal: float | None = None
     best_food = 0.0
+    food_near = 0
+    surge_r2 = class_of(STORM)["surgeRadius"] ** 2
     for f in world.query_food(hx, hy, 360):
         dx, dy = f.x - hx, f.y - hy
+        if dx * dx + dy * dy < surge_r2:
+            food_near += f.value
         d = math.hypot(dx, dy) + 20
         ang = math.atan2(dy, dx)
         score = (f.value * (1.3 + math.cos(ang - me.angle))) / d
@@ -129,3 +133,17 @@ def bot_think(world: World, me: Snake, brain: BotBrain) -> None:
     elif me.mass > 25 and current_danger > 1.2 and rng.next() < 0.25:
         brain.boost_ticks = 6
     me.boost_input = brain.boost_ticks > 0
+
+    # class ability: simple situational triggers (only fires when off cooldown)
+    if me.ability_cd == 0 and me.ability_ticks == 0:
+        if me.cls == VIPER:
+            me.ability_input = hunting
+        elif me.cls in (PHANTOM, TITAN):
+            me.ability_input = current_danger > 1.5
+        elif me.cls == STORM:
+            me.ability_input = food_near >= 14
+        elif me.cls == VENOM:
+            vr = class_of(VENOM)["radius"] * 0.8
+            me.ability_input = any(
+                o.alive and o is not me and math.hypot(o.trail[0][0] - hx, o.trail[0][1] - hy) < vr for o in world.snakes
+            )

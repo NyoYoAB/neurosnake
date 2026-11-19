@@ -10,6 +10,7 @@ export interface NetOptions {
   code?: string
   name: string
   skin: number
+  cls: number
   view: () => { vw: number; vh: number }
 }
 
@@ -73,6 +74,7 @@ export class NetSession {
           token: this.token,
           name: this.opts.name,
           skin: this.opts.skin,
+          cls: this.opts.cls,
           mode: this.opts.mode,
           code: this.opts.code,
           vw: clampView(v.vw),
@@ -143,10 +145,11 @@ export class NetSession {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o))
   }
 
-  respawn(name: string, skin: number): void {
+  respawn(name: string, skin: number, cls: number): void {
     this.opts.name = name
     this.opts.skin = skin
-    this.send({ t: 'spawn', name, skin })
+    this.opts.cls = cls
+    this.send({ t: 'spawn', name, skin, cls })
   }
 
   close(): void {
@@ -222,8 +225,10 @@ export class NetSession {
     const now = performance.now()
     const a = me.targetAngle
     const changed = Math.abs(a - this.lastSent.a) > 0.015 || me.boostInput !== this.lastSent.b
-    if ((changed && now - this.lastSent.t > 33) || now - this.lastSent.t > 500) {
-      this.send({ t: 'in', a: Math.round(a * 1000) / 1000, b: me.boostInput })
+    const ability = me.abilityInput
+    if (ability || (changed && now - this.lastSent.t > 33) || now - this.lastSent.t > 500) {
+      me.abilityInput = false
+      this.send(ability ? { t: 'in', a: Math.round(a * 1000) / 1000, b: me.boostInput, x: true } : { t: 'in', a: Math.round(a * 1000) / 1000, b: me.boostInput })
       this.lastSent = { a, b: me.boostInput, t: now }
     }
   }

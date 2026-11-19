@@ -6,7 +6,24 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from .config import DT, WORLD_RADIUS, F, S, length_for, magnet_for, radius_for, stage_for, turn_rate_for
+from .config import (
+    DT,
+    PHANTOM,
+    STORM,
+    TICK_RATE,
+    TITAN,
+    VENOM,
+    VIPER,
+    WORLD_RADIUS,
+    F,
+    S,
+    class_of,
+    length_for,
+    magnet_for,
+    radius_for,
+    stage_for,
+    turn_rate_for,
+)
 from .rng import Rng, wrap_angle
 from .skins import FOOD_COLORS, SKIN_COLORS
 from .spatial import IdGrid, SpatialHash
@@ -47,6 +64,8 @@ class Snake:
     mass: float
     stage: int
     shield_ticks: int
+    #: class id: 0 Viper, 1 Phantom, 2 Titan, 3 Storm, 4 Venom
+    cls: int
     stats: Stats
     alive: bool = True
     boost_input: bool = False
@@ -57,6 +76,10 @@ class Snake:
     prev_y: float = 0.0
     #: free-form owner data (bot brain, player session...)
     meta: dict[str, Any] = field(default_factory=dict)
+    ability_cd: int = 0
+    ability_ticks: int = 0
+    ability_input: bool = False
+    surge: bool = False
 
 
 @dataclass(slots=True)
@@ -128,7 +151,7 @@ class World:
         return out
 
     # ---------- snakes ----------
-    def spawn_snake(self, name: str, skin: int, is_bot: bool, mass: float | None = None) -> Snake:
+    def spawn_snake(self, name: str, skin: int, is_bot: bool, mass: float | None = None, cls: int = 0) -> Snake:
         if mass is None:
             mass = S["startMass"]
         px, py = self._find_spawn_point()
@@ -145,6 +168,7 @@ class World:
             mass=mass,
             stage=stage_for(mass),
             shield_ticks=S["spawnShieldTicks"],
+            cls=max(0, min(4, int(cls))),
             stats=Stats(born_tick=self.tick, max_mass=mass),
             prev_x=px,
             prev_y=py,
@@ -202,7 +226,10 @@ class World:
         alive = [s for s in self.snakes if s.alive]
 
         for s in alive:
+            self._trigger_ability(s)
+        for s in alive:
             self._move_snake(s)
+        self._siphon(alive)
         self._rebuild_body_hash(alive)
 
         deaths: dict[Snake, tuple[Snake | None, Cause]] = {}
@@ -215,12 +242,16 @@ class World:
                 continue
             killer, cause = hit
             if cause == "head" and killer is not None:
+                # smaller snake dies, near-equal both die; an active Titan always wins
+                s_t, k_t = is_active(s, TITAN), is_active(killer, TITAN)
                 a, b = s.mass, killer.mass
-                if a <= b * 1.05:
+                s_dies = False if s_t else True if k_t else a <= b * 1.05
+                k_dies = False if k_t else True if s_t else b <= a * 1.05
+                if s_dies:
                     deaths[s] = hit
-                if b <= a * 1.05 and killer.shield_ticks <= 0 and killer not in deaths:
+                if k_dies and killer.shield_ticks <= 0 and killer not in deaths:
                     deaths[killer] = (s, "head")
-            else:
+            elif cause == "wall" or not is_active(s, TITAN):
                 deaths[s] = hit
 
         for s in alive:
@@ -229,6 +260,9 @@ class World:
 
         for s, (killer, cause) in deaths.items():
             self.kill_snake(s, killer, cause)
+        for s in alive:
+            if s.ability_ticks > 0:
+                s.ability_ticks -= 1
 
         n = 0
         while len(self.food) < self.food_target and n < F["spawnPerTick"]:
@@ -239,21 +273,55 @@ class World:
         self.tick += 1
         self._in_step = False
 
+    def _trigger_ability(self, s: Snake) -> None:
+        if s.ability_cd > 0:
+            s.ability_cd -= 1
+        if s.ability_input and s.ability_cd == 0 and s.ability_ticks == 0:
+            c = class_of(s.cls)
+            s.ability_ticks = round(c["duration"] * TICK_RATE)
+            s.ability_cd = round(c["cooldown"] * TICK_RATE)
+            if s.cls == STORM:
+                s.surge = True
+            self._emit({"type": "ability", "id": s.id, "cls": s.cls})
+        s.ability_input = False
+
+    def _siphon(self, alive: list[Snake]) -> None:
+        """Venom's Corrode: drains rivals near its head and absorbs part of it."""
+        c = class_of(VENOM)
+        for v in alive:
+            if not is_active(v, VENOM):
+                continue
+            hx, hy = v.trail[0]
+            for o in alive:
+                if o is v or o.shield_ticks > 0 or is_active(o, PHANTOM):
+                    continue
+                ox, oy = o.trail[0]
+                if math.hypot(ox - hx, oy - hy) > c["radius"]:
+                    continue
+                d = o.mass * c["drainPerSec"] * DT
+                if o.mass - d < S["startMass"]:
+                    continue
+                o.mass -= d
+                v.mass += d * c["siphonRatio"]
+
     def _move_snake(self, s: Snake) -> None:
         head = s.trail[0]
         s.prev_x, s.prev_y = head[0], head[1]
-        max_turn = turn_rate_for(s.mass) * DT
+        max_turn = turn_rate_for(s.mass) * DT * (1 + class_of(VIPER)["turnBonus"] if s.cls == VIPER else 1)
         d = wrap_angle(s.target_angle - s.angle)
         s.angle = wrap_angle(s.angle + max(-max_turn, min(max_turn, d)))
 
-        s.boosting = s.boost_input and s.mass > S["boostMinMass"]
-        speed = S["baseSpeed"] * (S["boostMultiplier"] if s.boosting else 1)
+        dash = is_active(s, VIPER)
+        s.boosting = not dash and s.boost_input and s.mass > S["boostMinMass"]
+        speed = S["baseSpeed"] * (class_of(VIPER)["speedMult"] if dash else S["boostMultiplier"] if s.boosting else 1)
         step = speed * DT
         s.trail.insert(0, [head[0] + math.cos(s.angle) * step, head[1] + math.sin(s.angle) * step])
         s.trail_len += step
 
         if s.boosting:
             drain = (S["boostDrainBase"] + s.mass * S["boostDrainPerMass"]) * DT
+            if s.cls == TITAN:
+                drain *= class_of(TITAN)["boostDrainMult"]
             s.mass = max(S["boostMinMass"] * 0.9, s.mass - drain)
             s.drop_acc += drain * F["boostDropRatio"]
             if s.drop_acc >= 1:
@@ -284,7 +352,7 @@ class World:
         bh = self.body_hash
         bh.clear()
         for s in alive:
-            if s.shield_ticks > 0:
+            if s.shield_ticks > 0 or is_active(s, PHANTOM):
                 continue
             stride = max(1, math.floor(radius_for(s.mass) / 14))
             trail = s.trail
@@ -297,6 +365,8 @@ class World:
         r = radius_for(s.mass)
         if math.hypot(hx, hy) + r * 0.5 > R:
             return (None, "wall")
+        if is_active(s, PHANTOM):
+            return None  # phased: passes through bodies
         result: tuple[Snake | None, Cause] | None = None
         best_d = math.inf
         cf = S["collisionFactor"]
@@ -316,7 +386,10 @@ class World:
     def _eat(self, s: Snake) -> None:
         hx, hy = s.trail[0]
         r = radius_for(s.mass)
-        reach = r + magnet_for(r)
+        reach = r + magnet_for(r) * (class_of(STORM)["magnetMult"] if s.cls == STORM else 1)
+        if s.surge:
+            reach = max(reach, class_of(STORM)["surgeRadius"])
+            s.surge = False
         eaten = []
         for f in self.query_food(hx, hy, reach + F["maxRadius"]):
             dx, dy = f.x - hx, f.y - hy
@@ -355,7 +428,8 @@ class World:
                 "cause": cause,
             }
         )
-        total = s.mass * F["deathFoodRatio"]
+        venom_kill = credited is not None and credited.cls == VENOM
+        total = s.mass * (class_of(VENOM)["killFoodRatio"] if venom_kill else F["deathFoodRatio"])
         colors = SKIN_COLORS[s.skin] if 0 <= s.skin < len(SKIN_COLORS) else SKIN_COLORS[0]
         r = radius_for(s.mass)
         stride = max(1, math.floor(r / 8))
@@ -381,3 +455,7 @@ class World:
 
     def leaderboard(self) -> list[Snake]:
         return sorted((s for s in self.snakes if s.alive), key=lambda s: (-s.mass, s.id))
+
+
+def is_active(s: Snake, cls: int) -> bool:
+    return s.cls == cls and s.ability_ticks > 0

@@ -26,14 +26,14 @@ export class LocalSession {
     let name = free.length ? rng.pick(free) : rng.pick(BOT_NAMES) + ' ' + rng.int(2, 99)
     while (this.usedNames.has(name)) name = rng.pick(BOT_NAMES) + ' ' + rng.int(2, 99)
     this.usedNames.add(name)
-    const s = this.world.spawnSnake(name, rng.int(0, SKINS.length - 1), true, mass ?? CONFIG.snake.startMass + rng.int(0, 40))
+    const s = this.world.spawnSnake(name, rng.int(0, SKINS.length - 1), true, mass ?? CONFIG.snake.startMass + rng.int(0, 40), rng.int(0, 4))
     s.shieldTicks = 0
     this.brains.set(s.id, makeBrain(rng))
   }
 
-  spawnPlayer(name: string, skin: number): Snake {
+  spawnPlayer(name: string, skin: number, cls = 0): Snake {
     if (this.player) this.world.removeSnake(this.player.id)
-    this.player = this.world.spawnSnake(name, skin, false)
+    this.player = this.world.spawnSnake(name, skin, false, undefined, cls)
     return this.player
   }
 

@@ -1,5 +1,5 @@
 import { Application, Container, Graphics, Sprite, TilingSprite } from 'pixi.js'
-import { CONFIG, radiusFor } from '../sim/config'
+import { CLASS_COLORS, CONFIG, STORM, classOf, radiusFor } from '../sim/config'
 import { Rng } from '../sim/rng'
 import { SKINS } from '../sim/skins'
 import type { Food, GameEvent } from '../sim/world'
@@ -194,6 +194,16 @@ export class Scene {
             life: 0.22, size: 4 + e.value * 1.5, color: e.color,
             target: () => this.headPos.get(id) ?? null,
           })
+        }
+      } else if (e.type === 'ability') {
+        const p = this.headPos.get(e.id) ?? (() => {
+          const sn = byId.get(e.id)
+          return sn ? sn.trail[0] : null
+        })()
+        if (p && this.isVisible(p.x, p.y, 300)) {
+          const col = CLASS_COLORS[e.cls] ?? 0xffffff
+          this.particles.shockwave(p.x, p.y, col, e.cls === STORM ? classOf(STORM).surgeRadius! / 1.6 : 40)
+          if (this.settings.quality > 0) this.particles.burst(p.x, p.y, 24, [col, 0xffffff], 220, 3, 0.6)
         }
       } else if (e.type === 'evolve') {
         const p = this.headPos.get(e.id)

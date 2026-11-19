@@ -1,4 +1,4 @@
-import { CONFIG, DT, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor } from './config'
+import { CONFIG, DT, PHANTOM, STORM, TITAN, VENOM, VIPER, classOf, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor } from './config'
 import { Rng, wrapAngle } from './rng'
 import { IdGrid, SpatialHash } from './spatial'
 import { SKINS } from './skins'
@@ -45,6 +45,16 @@ export interface Snake {
   kills: number
   stage: number
   shieldTicks: number
+  /** class id (0 Viper, 1 Phantom, 2 Titan, 3 Storm, 4 Venom) */
+  cls: number
+  /** ticks until the ability can be used again */
+  abilityCd: number
+  /** ticks the ability stays active */
+  abilityTicks: number
+  /** set by the controller; consumed every tick */
+  abilityInput: boolean
+  /** Storm: devour everything in surge range on this tick */
+  surge: boolean
   dropAcc: number
   stats: SnakeStats
 }
@@ -68,6 +78,7 @@ export type GameEvent =
   | { type: 'eat'; id: number; x: number; y: number; value: number; color: number; foodId: number }
   | { type: 'evolve'; id: number; stage: number }
   | { type: 'spawn'; id: number }
+  | { type: 'ability'; id: number; cls: number }
 
 const S = CONFIG.snake
 const F = CONFIG.food
@@ -135,7 +146,7 @@ export class World {
   }
 
   // ---------- snakes ----------
-  spawnSnake(name: string, skin: number, isBot: boolean, mass = S.startMass): Snake {
+  spawnSnake(name: string, skin: number, isBot: boolean, mass = S.startMass, cls = 0): Snake {
     const pos = this.findSpawnPoint()
     const angle = Math.atan2(-pos.y, -pos.x) + this.rng.range(-0.8, 0.8)
     const s: Snake = {
@@ -156,6 +167,11 @@ export class World {
       kills: 0,
       stage: stageFor(mass),
       shieldTicks: S.spawnShieldTicks,
+      cls: Math.max(0, Math.min(4, cls | 0)),
+      abilityCd: 0,
+      abilityTicks: 0,
+      abilityInput: false,
+      surge: false,
       dropAcc: 0,
       stats: { bornTick: this.tick, maxMass: mass, foodEaten: 0, bestRank: 999 },
     }
@@ -211,7 +227,9 @@ export class World {
     this.inStep = true
     const alive = this.snakes.filter((s) => s.alive)
 
+    for (const s of alive) this.triggerAbility(s)
     for (const s of alive) this.moveSnake(s)
+    this.siphon(alive)
     this.rebuildBodyHash(alive)
 
     const deaths = new Map<Snake, { killer: Snake | null; cause: 'body' | 'head' | 'wall' }>()
@@ -223,13 +241,15 @@ export class World {
       const hit = this.checkCollision(s)
       if (hit) {
         if (hit.cause === 'head' && hit.killer) {
-          // head-on: smaller snake dies, near-equal both die
-          const a = s.mass, b = hit.killer.mass
-          if (a <= b * 1.05) deaths.set(s, hit)
-          if (b <= a * 1.05 && hit.killer.shieldTicks <= 0 && !deaths.has(hit.killer)) {
-            deaths.set(hit.killer, { killer: s, cause: 'head' })
-          }
-        } else {
+          // head-on: smaller snake dies, near-equal both die; an active Titan always wins
+          const k = hit.killer
+          const sT = isActive(s, TITAN), kT = isActive(k, TITAN)
+          const a = s.mass, b = k.mass
+          const sDies = sT ? false : kT ? true : a <= b * 1.05
+          const kDies = kT ? false : sT ? true : b <= a * 1.05
+          if (sDies) deaths.set(s, hit)
+          if (kDies && k.shieldTicks <= 0 && !deaths.has(k)) deaths.set(k, { killer: s, cause: 'head' })
+        } else if (hit.cause === 'wall' || !isActive(s, TITAN)) {
           deaths.set(s, hit)
         }
       }
@@ -238,6 +258,7 @@ export class World {
     for (const s of alive) if (!deaths.has(s)) this.eat(s)
 
     for (const [s, d] of deaths) this.killSnake(s, d.killer, d.cause)
+    for (const s of alive) if (s.abilityTicks > 0) s.abilityTicks--
 
     // top-up food
     let n = 0
@@ -248,17 +269,49 @@ export class World {
     this.inStep = false
   }
 
+  /** Starts the class ability when requested and off cooldown. */
+  private triggerAbility(s: Snake): void {
+    if (s.abilityCd > 0) s.abilityCd--
+    if (s.abilityInput && s.abilityCd === 0 && s.abilityTicks === 0) {
+      const c = classOf(s.cls)
+      s.abilityTicks = Math.round(c.duration * CONFIG.tickRate)
+      s.abilityCd = Math.round(c.cooldown * CONFIG.tickRate)
+      if (s.cls === STORM) s.surge = true
+      this.emit({ type: 'ability', id: s.id, cls: s.cls })
+    }
+    s.abilityInput = false
+  }
+
+  /** Venom's Corrode: drains rivals near its head and absorbs part of it. */
+  private siphon(alive: Snake[]): void {
+    const c = classOf(VENOM)
+    for (const v of alive) {
+      if (!isActive(v, VENOM)) continue
+      const h = v.trail[0]
+      for (const o of alive) {
+        if (o === v || o.shieldTicks > 0 || isActive(o, PHANTOM)) continue
+        const oh = o.trail[0]
+        if (Math.hypot(oh.x - h.x, oh.y - h.y) > c.radius!) continue
+        const d = o.mass * c.drainPerSec! * DT
+        if (o.mass - d < S.startMass) continue
+        o.mass -= d
+        v.mass += d * c.siphonRatio!
+      }
+    }
+  }
+
   private moveSnake(s: Snake): void {
     const head = s.trail[0]
     s.prevX = head.x
     s.prevY = head.y
 
-    const maxTurn = turnRateFor(s.mass) * DT
+    const maxTurn = turnRateFor(s.mass) * DT * (s.cls === VIPER ? 1 + classOf(VIPER).turnBonus! : 1)
     const d = wrapAngle(s.targetAngle - s.angle)
     s.angle = wrapAngle(s.angle + Math.max(-maxTurn, Math.min(maxTurn, d)))
 
-    s.boosting = s.boostInput && s.mass > S.boostMinMass
-    const speed = S.baseSpeed * (s.boosting ? S.boostMultiplier : 1)
+    const dash = isActive(s, VIPER)
+    s.boosting = !dash && s.boostInput && s.mass > S.boostMinMass
+    const speed = S.baseSpeed * (dash ? classOf(VIPER).speedMult! : s.boosting ? S.boostMultiplier : 1)
     const step = speed * DT
     const nx = head.x + Math.cos(s.angle) * step
     const ny = head.y + Math.sin(s.angle) * step
@@ -266,7 +319,7 @@ export class World {
     s.trailLen += step
 
     if (s.boosting) {
-      const drain = (S.boostDrainBase + s.mass * S.boostDrainPerMass) * DT
+      const drain = (S.boostDrainBase + s.mass * S.boostDrainPerMass) * DT * (s.cls === TITAN ? classOf(TITAN).boostDrainMult! : 1)
       s.mass = Math.max(S.boostMinMass * 0.9, s.mass - drain)
       s.dropAcc += drain * F.boostDropRatio
       if (s.dropAcc >= 1) {
@@ -301,7 +354,7 @@ export class World {
     this.bodyHash.clear()
     let used = 0
     for (const s of alive) {
-      if (s.shieldTicks > 0) continue
+      if (s.shieldTicks > 0 || isActive(s, PHANTOM)) continue
       const r = radiusFor(s.mass)
       const stride = Math.max(1, Math.floor(r / 14))
       for (let i = 0; i < s.trail.length; i += stride) {
@@ -321,6 +374,7 @@ export class World {
     const h = s.trail[0]
     const r = radiusFor(s.mass)
     if (Math.hypot(h.x, h.y) + r * 0.5 > R) return { killer: null, cause: 'wall' }
+    if (isActive(s, PHANTOM)) return null // phased: passes through bodies
     let result: { killer: Snake | null; cause: 'body' | 'head' | 'wall' } | null = null
     let bestD = Infinity
     this.bodyHash.query(h.x, h.y, r + S.radiusMax, (ref) => {
@@ -341,7 +395,11 @@ export class World {
   private eat(s: Snake): void {
     const h = s.trail[0]
     const r = radiusFor(s.mass)
-    const reach = r + magnetFor(r)
+    let reach = r + magnetFor(r) * (s.cls === STORM ? classOf(STORM).magnetMult! : 1)
+    if (s.surge) {
+      reach = Math.max(reach, classOf(STORM).surgeRadius!)
+      s.surge = false
+    }
     const eaten: Food[] = []
     this.queryFood(h.x, h.y, reach + F.maxRadius, (f) => {
       const dx = f.x - h.x, dy = f.y - h.y
@@ -376,7 +434,7 @@ export class World {
       cause,
     })
     // body turns into a trail of glowing remains
-    const total = s.mass * F.deathFoodRatio
+    const total = s.mass * (killer && killer !== s && killer.cls === VENOM ? classOf(VENOM).killFoodRatio! : F.deathFoodRatio)
     const sk = SKINS[s.skin] ?? SKINS[0]
     const r = radiusFor(s.mass)
     const stride = Math.max(1, Math.floor(r / 8))
@@ -406,4 +464,8 @@ export class World {
   leaderboard(): Snake[] {
     return this.snakes.filter((s) => s.alive).sort((a, b) => b.mass - a.mass || a.id - b.id)
   }
+}
+
+export function isActive(s: { cls: number; abilityTicks: number }, cls: number): boolean {
+  return s.cls === cls && s.abilityTicks > 0
 }

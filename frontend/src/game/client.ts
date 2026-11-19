@@ -5,7 +5,7 @@ import { LocalSession } from './localSession'
 import { NetSession, type NetStatus } from './net/netSession'
 import { Scene, type Settings } from './render/scene'
 import type { RSnake } from './render/snakeView'
-import { CONFIG, lengthFor, stageFor, stageName } from './sim/config'
+import { CONFIG, classOf, lengthFor, stageFor, stageName } from './sim/config'
 import type { DeathCause, GameEvent } from './sim/world'
 
 export type GameMode = 'menu' | 'connecting' | 'playing' | 'dead'
@@ -37,6 +37,7 @@ export interface HudState {
   banner: { text: string; sub: string; t: number } | null
   spectating: string | null
   net: NetHud | null
+  ability: { cls: number; name: string; ability: string; ready: number; active: boolean; seconds: number }
 }
 
 export interface DeathInfo {
@@ -86,6 +87,7 @@ export class GameClient {
   private wasBoosting = false
   private name = 'Serpent'
   private skin = 0
+  private cls = 0
   private destroyed = false
   private lastKillerId: number | null = null
   best = Number(localStorage.getItem(BEST_KEY) ?? 0)
@@ -147,12 +149,13 @@ export class GameClient {
     return () => this.deathListeners.delete(fn)
   }
 
-  startSolo(name: string, skin: number): void {
+  startSolo(name: string, skin: number, cls = this.cls): void {
     this.leaveOnline()
     this.name = name
     this.skin = skin
+    this.cls = cls
     this.audio.unlock()
-    const p = this.local.spawnPlayer(name, skin)
+    const p = this.local.spawnPlayer(name, skin, cls)
     this.focusId = p.id
     this.input.targetAngle = p.angle
     this.mode = 'playing'
@@ -161,7 +164,7 @@ export class GameClient {
   }
 
   /** Joins an online arena; the HUD reports progress through `net.status`. */
-  startOnline(name: string, skin: number, opts: OnlineOptions): void {
+  startOnline(name: string, skin: number, opts: OnlineOptions, cls = this.cls): void {
     this.leaveOnline()
     if (this.local.player) {
       this.local.world.removeSnake(this.local.player.id)
@@ -169,12 +172,14 @@ export class GameClient {
     }
     this.name = name
     this.skin = skin
+    this.cls = cls
     this.audio.unlock()
     const net = new NetSession({
       mode: opts.mode,
       code: opts.code,
       name,
       skin,
+      cls,
       view: () => this.viewHalfSize(),
     })
     net.onStatus = () => this.emitHud()
@@ -203,7 +208,7 @@ export class GameClient {
   respawn(): void {
     const net = this.net
     if (net) {
-      net.respawn(this.name, this.skin)
+      net.respawn(this.name, this.skin, this.cls)
       this.mode = 'connecting'
       this.emitHud()
     } else this.startSolo(this.name, this.skin)
@@ -233,6 +238,11 @@ export class GameClient {
     this.input?.setTouchBoost(on)
   }
 
+  /** on-screen ability button */
+  useAbility(): void {
+    this.input?.triggerAbility()
+  }
+
   private onKey(code: string): void {
     if (this.mode === 'dead' && code === 'Enter') this.respawn()
   }
@@ -248,6 +258,7 @@ export class GameClient {
       this.input.sample(p.angle)
       p.targetAngle = this.input.targetAngle
       p.boostInput = this.input.boost
+      if (this.input.consumeAbility()) p.abilityInput = true
     })
     for (const sn of s.world.snakes) if (!byId.has(sn.id)) byId.set(sn.id, sn)
     this.handleEvents(events, byId)
@@ -324,6 +335,7 @@ export class GameClient {
     const playing = this.mode === 'playing'
     for (const e of events) {
       if (e.type === 'eat' && me && e.id === me.id) this.audio.eat(e.value)
+      else if (e.type === 'ability' && me && e.id === me.id) this.audio.ability(e.cls)
       else if (e.type === 'evolve' && me && e.id === me.id) {
         this.audio.evolve()
         this.banner = { text: stageName(e.stage), sub: 'Evolution reached', t: performance.now() }
@@ -403,6 +415,9 @@ export class GameClient {
     const focus = this.focusId != null ? s.world.getSnake(this.focusId) : undefined
     const rk = this.ranking()
     const net = this.net
+    const kls = classOf(me?.cls ?? this.cls)
+    const cdTotal = Math.round(kls.cooldown * CONFIG.tickRate)
+    const cd = me?.alive ? me.abilityCd : 0
     const h: HudState = {
       mode: this.mode,
       mass: Math.floor(mass),
@@ -422,6 +437,14 @@ export class GameClient {
       banner: this.banner,
       spectating: this.mode === 'dead' && focus && focus !== me && focus.alive ? focus.name : null,
       net: net ? { status: net.status, error: net.error, room: net.room, mode: net.mode, ping: net.ping } : null,
+      ability: {
+        cls: kls.id,
+        name: kls.name,
+        ability: kls.ability,
+        ready: cdTotal ? 1 - cd / cdTotal : 1,
+        active: !!me?.alive && me.abilityTicks > 0,
+        seconds: Math.ceil(cd / CONFIG.tickRate),
+      },
     }
     for (const fn of this.listeners) fn(h)
   }

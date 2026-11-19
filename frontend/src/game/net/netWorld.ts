@@ -7,7 +7,7 @@ export interface Snapshot {
   t: 's'
   k: number
   full?: 1
-  /** known snakes: [id, x, y, angle, mass, flags(1 boost, 2 shield)] */
+  /** known snakes: [id, x, y, angle, mass, flags(1 boost, 2 shield, 4 ability active)] */
   sn: [number, number, number, number, number, number][]
   /** snakes entering view, with their whole trail */
   nw?: NewSnake[]
@@ -19,6 +19,8 @@ export interface Snapshot {
   you: number | null
   fo: number | null
   kl?: number
+  /** your ability: [cooldown ticks, active ticks] */
+  ab?: [number, number]
   dead?: DeadInfo
   lb?: [number, string, number, number][]
   tot?: number
@@ -34,6 +36,8 @@ export interface NewSnake {
   a: number
   f: number
   k: number
+  /** class id */
+  c: number
   tr: number[]
   pv: [number, number]
 }
@@ -124,6 +128,7 @@ export class NetWorld {
       s.mass = mass
       s.boosting = (flags & 1) !== 0
       s.shieldTicks = flags & 2 ? 1 : 0
+      s.abilityTicks = flags & 4 ? 1 : 0
       s.stage = stageFor(mass)
       if (mass > s.stats.maxMass) s.stats.maxMass = mass
       trim(s)
@@ -159,9 +164,13 @@ export class NetWorld {
     this.tick = m.k
     this.youId = m.you
     this.focusId = m.fo
-    if (m.you != null && m.kl != null) {
+    if (m.you != null) {
       const me = this.byId.get(m.you)
-      if (me) me.kills = m.kl
+      if (me && m.kl != null) me.kills = m.kl
+      if (me && m.ab) {
+        me.abilityCd = m.ab[0]
+        me.abilityTicks = m.ab[1]
+      }
     }
     if (m.lb) {
       this.top = m.lb.map(([id, name, mass, skin]) => ({ id, name, mass, skin }))
@@ -197,6 +206,11 @@ export class NetWorld {
       kills: n.k,
       stage: stageFor(n.m),
       shieldTicks: n.f & 2 ? 1 : 0,
+      cls: n.c ?? 0,
+      abilityCd: 0,
+      abilityTicks: n.f & 4 ? 1 : 0,
+      abilityInput: false,
+      surge: false,
       dropAcc: 0,
       stats: { bornTick: tick, maxMass: existing?.stats.maxMass ?? n.m, foodEaten: 0, bestRank: 999 },
     }

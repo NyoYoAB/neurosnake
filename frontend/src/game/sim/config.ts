@@ -32,3 +32,18 @@ export function stageFor(mass: number): number {
 export function stageName(stage: number): string {
   return CONFIG.stages.find((s) => s.id === stage)?.name ?? 'Hatchling'
 }
+
+/** Serpent classes and their abilities (tuning lives in shared/game-config.json). */
+export const CLASSES = CONFIG.classes
+export const VIPER = 0
+export const PHANTOM = 1
+export const TITAN = 2
+export const STORM = 3
+export const VENOM = 4
+
+export function classOf(id: number): (typeof CLASSES)[number] {
+  return CLASSES[id] ?? CLASSES[0]
+}
+
+/** signature colour of each class (UI and ability effects) */
+export const CLASS_COLORS = [0xff7a3c, 0xb8a6ff, 0xffc24a, 0x4ad8ff, 0x9cff2e]

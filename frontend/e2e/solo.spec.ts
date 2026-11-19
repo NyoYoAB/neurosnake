@@ -173,3 +173,26 @@ test('mobile: touch stick steers and boost button works', async ({ page, isMobil
   await page.waitForTimeout(400)
   expect(await page.evaluate(() => (window as any).__neurosnake.session.player.boosting)).toBe(true)
 })
+
+test('classes: pick Titan, unleash the ability, see the cooldown', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('class-titan').click()
+  await expect(page.getByTestId('class-titan')).toHaveAttribute('aria-checked', 'true')
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  const btn = page.getByTestId('ability-btn')
+  await expect(btn).toContainText('Titan')
+  await expect(btn).toHaveClass(/ready/)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cls = await page.evaluate(() => (window as any).__neurosnake.session.player.cls)
+  expect(cls).toBe(2)
+  await btn.dispatchEvent('pointerdown')
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__neurosnake.session.player?.abilityCd ?? 0)) // eslint-disable-line @typescript-eslint/no-explicit-any
+    .toBeGreaterThan(0)
+  await expect(btn).not.toHaveClass(/ready/)
+  await expect(btn).toContainText(/\d+s/)
+  // the choice is remembered for the next session
+  await page.reload()
+  await expect(page.getByTestId('class-titan')).toHaveAttribute('aria-checked', 'true')
+})

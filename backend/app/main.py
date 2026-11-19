@@ -262,7 +262,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         old = room.players.get(guest_id)
         if old is not None and old.outbox is not None:
             old.outbox.kick()
-        player = room.join(guest_id, hello.name, hello.skin, outbox, hello.vw, hello.vh)
+        player = room.join(guest_id, hello.name, hello.skin, outbox, hello.vw, hello.vh, hello.cls)
         await ws.send_text(room.welcome(player))
         writer = asyncio.get_running_loop().create_task(_write(outbox, ws))
         left = False
@@ -313,14 +313,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 continue
             if isinstance(msg, Input):
                 if player.input_bucket.allow():
-                    room.set_input(player, msg.a, msg.b)
+                    room.set_input(player, msg.a, msg.b, msg.x)
                 else:
                     player.abuse += 1
                     if player.abuse > 400:
                         await _error(ws, "flood", "Too many messages.", 1008)
                         return False
             elif isinstance(msg, Spawn):
-                room.respawn(player, msg.name, msg.skin)
+                room.respawn(player, msg.name, msg.skin, msg.cls)
             elif isinstance(msg, View):
                 player.vw, player.vh = msg.vw, msg.vh
             elif isinstance(msg, Ping):

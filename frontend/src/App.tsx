@@ -83,22 +83,22 @@ export function App() {
 
   const playSolo = (p: LocalProfile) => {
     remember(p)
-    client?.startSolo(p.name, p.skin)
+    client?.startSolo(p.name, p.skin, p.cls)
   }
   const playQuick = (p: LocalProfile) => {
     remember(p)
-    client?.startOnline(p.name, p.skin, { mode: 'quick' })
+    client?.startOnline(p.name, p.skin, { mode: 'quick' }, p.cls)
   }
   const joinArena = (p: LocalProfile, code: string) => {
     remember(p)
-    client?.startOnline(p.name, p.skin, { mode: 'private', code })
+    client?.startOnline(p.name, p.skin, { mode: 'private', code }, p.cls)
   }
   const createAndJoin = async (p: LocalProfile) => {
     remember(p)
     setBusy(true)
     try {
       const { code } = await createArena(p.name)
-      client?.startOnline(p.name, p.skin, { mode: 'private', code })
+      client?.startOnline(p.name, p.skin, { mode: 'private', code }, p.cls)
     } catch (e) {
       setMenuError(e instanceof Error ? e.message : 'Could not create an arena')
     } finally {
@@ -124,7 +124,7 @@ export function App() {
       )}
       {client && hud && (
         <div className="overlay">
-          <Hud h={hud} onSettings={() => setShowSettings(true)} />
+          <Hud h={hud} onSettings={() => setShowSettings(true)} onAbility={() => client.useAbility()} />
           {mode === 'playing' && <TouchControls client={client} />}
           {mode === 'menu' && (
             <Menu

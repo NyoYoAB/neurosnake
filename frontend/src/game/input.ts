@@ -66,7 +66,8 @@ export class Input {
       }
       return
     }
-    if (e.button === 0 || e.button === 2) this.mouseBoost = true
+    if (e.button === 2) this.abilityLatch = true
+    else if (e.button === 0) this.mouseBoost = true
   }
 
   private up = (e: PointerEvent) => {
@@ -80,6 +81,19 @@ export class Input {
     this.mouseBoost = false
   }
 
+  private abilityLatch = false
+
+  /** true once per press of the ability key / button */
+  consumeAbility(): boolean {
+    const v = this.abilityLatch
+    this.abilityLatch = false
+    return v
+  }
+
+  triggerAbility(): void {
+    this.abilityLatch = true
+  }
+
   setTouchBoost(on: boolean): void {
     this.touchBoost = on
   }
@@ -87,6 +101,7 @@ export class Input {
   private keydown = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement | null)?.tagName === 'INPUT') return
     this.keys.add(e.code)
+    if (!e.repeat && ['KeyE', 'KeyQ', 'ShiftLeft', 'ShiftRight'].includes(e.code)) this.abilityLatch = true
     if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) this.usingKeys = true
     if (e.code === 'Space') e.preventDefault()
     this.onKey?.(e.code)

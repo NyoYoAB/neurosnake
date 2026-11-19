@@ -57,7 +57,7 @@ describe('movement', () => {
 
   it('turns no faster than the turn rate', () => {
     const w = emptyWorld()
-    const s = w.spawnSnake('a', 0, false)
+    const s = w.spawnSnake('a', 0, false, undefined, 2) // Titan: no turning bonus
     place(w, s, 0, 0, 0)
     s.targetAngle = Math.PI / 2
     w.step()

@@ -1,5 +1,5 @@
 import { Container, Sprite, Text } from 'pixi.js'
-import { lengthFor, radiusFor } from '../sim/config'
+import { CLASS_COLORS, PHANTOM, lengthFor, radiusFor } from '../sim/config'
 import { SKINS } from '../sim/skins'
 import type { Point } from '../sim/world'
 import { hsl, lerpColor, shade } from './color'
@@ -18,6 +18,8 @@ export interface RSnake {
   stage: number
   shieldTicks: number
   alive: boolean
+  cls: number
+  abilityTicks: number
 }
 
 const MAX_SAMPLES = 260
@@ -147,7 +149,8 @@ export class SnakeView {
     const shimmer = stage >= 5
     const band = Math.max(2, Math.round(9 / Math.max(1, spacing / 6)))
     const blink = s.shieldTicks > 0 ? 0.45 + 0.25 * Math.sin(time * 18) : 1
-    this.root.alpha = blink
+    const phased = s.cls === PHANTOM && s.abilityTicks > 0
+    this.root.alpha = phased ? 0.3 + 0.1 * Math.sin(time * 9) : blink
 
     // --- body scales: sprite i draws sample i; new (tail) sprites are inserted at the bottom ---
     this.ensure(this.bodies, n, this.bodyLayer, 'scale')
@@ -295,8 +298,15 @@ export class SnakeView {
       h.tint = stage >= 5 ? 0xfff2b0 : shade(skin.glow, 1.3)
     }
 
-    this.aura.visible = stage >= 5 && quality > 0
-    if (this.aura.visible) {
+    const powered = s.abilityTicks > 0 && !phased
+    this.aura.visible = (stage >= 5 && quality > 0) || powered
+    if (powered) {
+      this.aura.x = p0.x
+      this.aura.y = p0.y
+      this.aura.tint = CLASS_COLORS[s.cls] ?? 0xffffff
+      this.aura.scale.set((hr * (s.cls === 4 ? 12 : 6) * (1 + 0.12 * Math.sin(time * 14))) / 64)
+      this.aura.alpha = 0.45
+    } else if (this.aura.visible) {
       this.aura.x = p0.x
       this.aura.y = p0.y
       this.aura.tint = hsl((time * 0.08) % 1, 0.9, 0.6)
