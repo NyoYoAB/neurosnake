@@ -88,7 +88,14 @@ export class GameClient {
     this.input.onKey = (code) => this.onKey(code)
     this.session = new LocalSession()
     this.app.renderer.on('resize', () => this.scene.resize())
-    this.app.ticker.add((t) => this.frame(t.deltaMS / 1000))
+    // Pixi clamps ticker.deltaMS to 1000/minFPS (100 ms), which would run the game in slow
+    // motion on very slow devices; measure real elapsed time instead.
+    let last = performance.now()
+    this.app.ticker.add(() => {
+      const now = performance.now()
+      this.frame((now - last) / 1000)
+      last = now
+    })
     ;(window as unknown as { __neurosnake: GameClient }).__neurosnake = this
   }
 

@@ -58,7 +58,7 @@ E2E coverage: menu with live arena, mouse steering converges to the aimed headin
 1. React StrictMode unmounted the game before Pixi finished `init()`, which crashed `destroy()`.
 2. Events raised outside `step()` were silently dropped. They are now queued for the next tick.
 3. Duplicate bot names appeared on the leaderboard.
-4. The first CI run failed: GPU-less runners timed out because every frame was fill-rate bound, and the sim lost ticks after its 0.25 s per-frame catch-up cap. Fixed with adaptive quality, a lighter low-quality mode, and full sim catch-up (capped at 1 s). Reproduced and verified locally with `CI=1 E2E_NO_GPU=1 npx playwright test --retries=0`.
+4. The first CI run failed: GPU-less runners timed out because every frame was fill-rate bound, and the sim lost ticks after its 0.25 s per-frame catch-up cap. Fixed with adaptive quality, a lighter low-quality mode, and full sim catch-up (capped at 1 s). A second CI run showed the sim at 8 Hz at 10 FPS: Pixi clamps `ticker.deltaMS` to 100 ms, so slower frames lost time. Frame time now comes from `performance.now()`. Reproduced and verified locally with `CI=1 E2E_NO_GPU=1 npx playwright test --retries=0`.
 
 ## Pending (next stories)
 
