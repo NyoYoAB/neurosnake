@@ -11,3 +11,4 @@ playwright-report/
 .pytest_cache/
 .ruff_cache/
 coverage/
+*.tsbuildinfo

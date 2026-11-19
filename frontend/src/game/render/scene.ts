@@ -1,0 +1,395 @@
+import { Application, Container, Graphics, Sprite, TilingSprite } from 'pixi.js'
+import { CONFIG, radiusFor } from '../sim/config'
+import { Rng } from '../sim/rng'
+import { SKINS } from '../sim/skins'
+import type { Food, GameEvent } from '../sim/world'
+import { BIOMES, biomeAt } from './biomes'
+import { lerpColor, shade } from './color'
+import { Particles } from './particles'
+import { SnakeView, type RSnake } from './snakeView'
+import { getTextures } from './textures'
+
+export interface FoodSource {
+  queryFood(x: number, y: number, r: number, fn: (f: Food) => void): void
+}
+
+export interface FrameState {
+  snakes: RSnake[]
+  food: FoodSource
+  tick: number
+  alpha: number
+  focusId: number | null
+  myId: number | null
+  lookAngle: number | null
+  /** ids of snakes to draw highlighted (e.g. Predator Instinct) */
+  highlight?: Set<number>
+}
+
+export interface Settings {
+  quality: number // 0 low, 1 medium, 2 high
+  showNames: boolean
+  minimap: boolean
+}
+
+const R = CONFIG.worldRadius
+
+interface Decor {
+  s: Sprite
+  x: number
+  y: number
+  r: number
+  phase: number
+  kind: string
+}
+
+export class Scene {
+  readonly app: Application
+  private floor: TilingSprite
+  private world = new Container()
+  private nebula = new Container()
+  private decorLayer = new Container()
+  private foodLayer = new Container()
+  private snakeLayer = new Container()
+  readonly particles = new Particles()
+  private hud = new Container()
+  private motes: { s: Sprite; x: number; y: number; z: number }[] = []
+  private minimap = new Graphics()
+  private moteLayer!: Container
+  private boundary = new Graphics()
+  private foodSprites: Sprite[] = []
+  private decor: Decor[] = []
+  private views = new Map<number, SnakeView>()
+  cam = { x: 0, y: 0, zoom: 1, shake: 0 }
+  private time = 0
+  private frame = 0
+  settings: Settings = { quality: 2, showNames: true, minimap: true }
+  /** world-space position for each snake head this frame (for homing particles) */
+  headPos = new Map<number, { x: number; y: number }>()
+
+  constructor(app: Application) {
+    this.app = app
+    const tx = getTextures()
+    this.floor = new TilingSprite({ texture: tx.hex, width: app.screen.width, height: app.screen.height })
+    this.nebula.blendMode = 'add'
+    this.snakeLayer.sortableChildren = true
+    this.foodLayer.blendMode = 'add'
+    this.buildNebula()
+    this.buildDecor()
+    this.drawBoundary()
+    this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.foodLayer, this.snakeLayer, this.particles.layer)
+    const moteLayer = (this.moteLayer = new Container())
+    moteLayer.blendMode = 'add'
+    const rng = new Rng(99)
+    for (let i = 0; i < 110; i++) {
+      const s = new Sprite(tx.spark)
+      s.anchor.set(0.5)
+      moteLayer.addChild(s)
+      this.motes.push({ s, x: rng.next(), y: rng.next(), z: 0.2 + rng.next() * 0.6 })
+    }
+    this.hud.addChild(this.minimap)
+    app.stage.addChild(this.floor, this.world, moteLayer, this.hud)
+  }
+
+  private buildNebula(): void {
+    const tx = getTextures()
+    const rng = new Rng(4242)
+    for (let i = 0; i < 70; i++) {
+      const a = rng.range(0, Math.PI * 2)
+      const d = Math.sqrt(rng.next()) * R
+      const x = Math.cos(a) * d, y = Math.sin(a) * d
+      const b = biomeAt(x, y)
+      const s = new Sprite(tx.glow)
+      s.anchor.set(0.5)
+      s.x = x
+      s.y = y
+      s.scale.set(rng.range(7, 16))
+      s.tint = rng.next() < 0.7 ? b.color : b.accent
+      s.alpha = rng.range(0.05, 0.11)
+      this.nebula.addChild(s)
+    }
+  }
+
+  private buildDecor(): void {
+    const tx = getTextures()
+    const rng = new Rng(777)
+    for (let i = 0; i < 420; i++) {
+      const a = rng.range(0, Math.PI * 2)
+      const d = Math.sqrt(rng.next()) * (R - 60)
+      const x = Math.cos(a) * d, y = Math.sin(a) * d
+      const b = biomeAt(x, y)
+      const kind = b.id
+      const s = new Sprite(kind === 'crystal' ? tx.spike : kind === 'celestial' ? tx.ring : kind === 'jungle' ? tx.spike : tx.glow)
+      s.anchor.set(kind === 'jungle' || kind === 'crystal' ? 0.05 : 0.5, 0.5)
+      s.blendMode = 'add'
+      s.x = x
+      s.y = y
+      const r = rng.range(18, 60)
+      s.rotation = rng.range(0, Math.PI * 2)
+      s.tint = rng.next() < 0.6 ? b.color : b.accent
+      s.alpha = 0.18
+      if (kind === 'crystal') s.scale.set(r / 40, r / 90)
+      else if (kind === 'jungle') s.scale.set(r / 36, r / 110)
+      else if (kind === 'celestial') s.scale.set(r / 50)
+      else s.scale.set(r / 50)
+      this.decorLayer.addChild(s)
+      this.decor.push({ s, x, y, r, phase: rng.range(0, 6.28), kind })
+      // clustered fronds / crystals
+      if (kind === 'jungle' || kind === 'crystal') {
+        for (let k = 0; k < 3; k++) {
+          const c = new Sprite(s.texture)
+          c.anchor.set(0.05, 0.5)
+          c.blendMode = 'add'
+          c.x = x
+          c.y = y
+          c.rotation = s.rotation + rng.range(-0.9, 0.9)
+          c.tint = s.tint
+          c.alpha = 0.14
+          c.scale.set(s.scale.x * rng.range(0.6, 1), s.scale.y)
+          this.decorLayer.addChild(c)
+          this.decor.push({ s: c, x, y, r, phase: rng.range(0, 6.28), kind })
+        }
+      }
+    }
+  }
+
+  private drawBoundary(): void {
+    const g = this.boundary
+    g.clear()
+    g.circle(0, 0, R + 1600).stroke({ width: 3200, color: 0x020208, alpha: 0.78 })
+    g.circle(0, 0, R + 10).stroke({ width: 60, color: 0xff2e7a, alpha: 0.08 })
+    g.circle(0, 0, R + 4).stroke({ width: 22, color: 0xff2e7a, alpha: 0.22 })
+    g.circle(0, 0, R).stroke({ width: 6, color: 0xff5c9a, alpha: 0.95 })
+  }
+
+  resize(): void {
+    this.floor.width = this.app.screen.width
+    this.floor.height = this.app.screen.height
+  }
+
+  onEvents(events: GameEvent[], byId: Map<number, RSnake>, myId: number | null): void {
+    for (const e of events) {
+      if (e.type === 'death') {
+        const skin = SKINS[e.skin] ?? SKINS[0]
+        const r = radiusFor(e.mass)
+        const n = Math.min(160, 40 + e.mass / 4)
+        this.particles.burst(e.x, e.y, n, [...skin.colors, 0xffffff], 260 + r * 6, 3 + r * 0.35, 1.1)
+        this.particles.shockwave(e.x, e.y, skin.glow, r * 1.5)
+        const sn = byId.get(e.id)
+        if (sn && this.settings.quality > 0) {
+          for (let i = 0; i < sn.trail.length; i += 6) {
+            const p = sn.trail[i]
+            this.particles.burst(p.x, p.y, 2, skin.colors, 90, 2 + r * 0.25, 0.8)
+          }
+        }
+        const v = this.views.get(e.id)
+        if (v) {
+          v.destroy()
+          this.views.delete(e.id)
+        }
+        if (e.killer === myId || e.id === myId) this.cam.shake = Math.min(26, 8 + r * 0.4)
+      } else if (e.type === 'eat') {
+        if (this.settings.quality > 0 && this.isVisible(e.x, e.y, 40)) {
+          const id = e.id
+          this.particles.emit(e.x, e.y, {
+            life: 0.22, size: 4 + e.value * 1.5, color: e.color,
+            target: () => this.headPos.get(id) ?? null,
+          })
+        }
+      } else if (e.type === 'evolve') {
+        const p = this.headPos.get(e.id)
+        const sn = byId.get(e.id)
+        if (p && sn) {
+          const skin = SKINS[sn.skin] ?? SKINS[0]
+          this.particles.shockwave(p.x, p.y, skin.glow, radiusFor(sn.mass) * 2)
+          this.particles.burst(p.x, p.y, 50, [skin.glow, 0xffffff, ...skin.colors], 320, 4, 1.2)
+        }
+      }
+    }
+  }
+
+  isVisible(x: number, y: number, pad: number): boolean {
+    const w = this.app.screen.width / 2 / this.cam.zoom + pad
+    const h = this.app.screen.height / 2 / this.cam.zoom + pad
+    return Math.abs(x - this.cam.x) < w && Math.abs(y - this.cam.y) < h
+  }
+
+  render(st: FrameState, dt: number): void {
+    this.time += dt
+    this.frame++
+    const t = this.time
+    const sw = this.app.screen.width, sh = this.app.screen.height
+
+    // ---- camera ----
+    const focus = st.focusId != null ? st.snakes.find((s) => s.id === st.focusId && s.alive) : undefined
+    let targetZoom = Math.min(sw, sh) / 900
+    if (focus) {
+      const h = focus.trail[0]
+      const fx = focus.prevX + (h.x - focus.prevX) * st.alpha
+      const fy = focus.prevY + (h.y - focus.prevY) * st.alpha
+      const k = Math.min(1, dt * 9)
+      this.cam.x += (fx - this.cam.x) * k
+      this.cam.y += (fy - this.cam.y) * k
+      const r = radiusFor(focus.mass)
+      targetZoom *= Math.max(0.42, 1.18 - (r - 11) * 0.018) * (focus.boosting ? 0.95 : 1)
+    } else {
+      // attract mode: slow orbit around the arena
+      this.cam.x += (Math.cos(t * 0.05) * R * 0.45 - this.cam.x) * Math.min(1, dt * 0.6)
+      this.cam.y += (Math.sin(t * 0.05) * R * 0.45 - this.cam.y) * Math.min(1, dt * 0.6)
+      targetZoom *= 0.75
+    }
+    this.cam.zoom += (targetZoom - this.cam.zoom) * Math.min(1, dt * 2.5)
+    const z = this.cam.zoom
+    let sx = 0, sy = 0
+    if (this.cam.shake > 0.1) {
+      sx = (Math.random() - 0.5) * this.cam.shake
+      sy = (Math.random() - 0.5) * this.cam.shake
+      this.cam.shake *= Math.pow(0.02, dt)
+    }
+    this.world.scale.set(z)
+    this.world.position.set(sw / 2 - this.cam.x * z + sx, sh / 2 - this.cam.y * z + sy)
+    this.floor.tileScale.set(z)
+    this.floor.tilePosition.set(sw / 2 - this.cam.x * z + sx, sh / 2 - this.cam.y * z + sy)
+    const biome = biomeAt(this.cam.x, this.cam.y)
+    this.app.renderer.background.color = lerpColor(this.app.renderer.background.color.toNumber(), biome.floor, Math.min(1, dt * 1.5))
+    this.floor.tint = lerpColor(this.floor.tint as number, shade(biome.color, 1.6), Math.min(1, dt * 1.5))
+
+    const viewR = Math.hypot(sw, sh) / 2 / z + 40
+    // low quality skips the big full-screen additive layers (fill-rate bound on weak GPUs)
+    const lite = this.settings.quality === 0
+    this.nebula.visible = !lite
+    this.moteLayer.visible = !lite
+
+    // ---- decor ----
+    for (const d of this.decor) {
+      const vis = Math.abs(d.x - this.cam.x) < viewR + d.r && Math.abs(d.y - this.cam.y) < viewR + d.r
+      d.s.visible = vis
+      if (!vis) continue
+      if (d.kind === 'volcanic') d.s.alpha = 0.12 + 0.1 * Math.sin(t * 2 + d.phase)
+      else if (d.kind === 'abyss') {
+        d.s.alpha = 0.1 + 0.1 * Math.sin(t * 1.3 + d.phase)
+        d.s.y = d.y + Math.sin(t * 0.6 + d.phase) * 14
+      } else if (d.kind === 'celestial') d.s.rotation += dt * 0.15
+      else if (d.kind === 'jungle') d.s.rotation += Math.sin(t * 1.4 + d.phase) * dt * 0.08
+    }
+
+    // ---- food ----
+    let fi = 0
+    const tx = getTextures()
+    st.food.queryFood(this.cam.x, this.cam.y, viewR, (f) => {
+      let sp = this.foodSprites[fi]
+      if (!sp) {
+        sp = new Sprite(tx.food)
+        sp.anchor.set(0.5)
+        this.foodSprites.push(sp)
+        this.foodLayer.addChild(sp)
+      }
+      fi++
+      sp.visible = true
+      const age = Math.min(1, (st.tick - f.born + st.alpha) / 8)
+      const pulse = 1 + 0.18 * Math.sin(t * 4 + f.id * 1.7)
+      sp.x = f.x + Math.sin(t * 1.5 + f.id) * 1.5
+      sp.y = f.y + Math.cos(t * 1.3 + f.id) * 1.5
+      sp.scale.set(((f.r * 4.2) / 64) * pulse * age)
+      sp.tint = f.color
+    })
+    for (let i = fi; i < this.foodSprites.length; i++) this.foodSprites[i].visible = false
+
+    // ---- snakes ----
+    const present = new Set<number>()
+    this.headPos.clear()
+    // draw smaller snakes on top of bigger ones for readability
+    const order = [...st.snakes].filter((s) => s.alive).sort((a, b) => b.mass - a.mass)
+    for (const s of order) {
+      present.add(s.id)
+      let v = this.views.get(s.id)
+      const h = s.trail[0]
+      this.headPos.set(s.id, { x: s.prevX + (h.x - s.prevX) * st.alpha, y: s.prevY + (h.y - s.prevY) * st.alpha })
+      if (!v) {
+        v = new SnakeView(s, this.settings.showNames)
+        this.views.set(s.id, v)
+      }
+      v.snake = s
+      const b = v.bounds()
+      const vis = b.x1 > this.cam.x - viewR && b.x0 < this.cam.x + viewR && b.y1 > this.cam.y - viewR && b.y0 < this.cam.y + viewR
+      v.root.visible = vis
+      if (vis) {
+        if (v.root.parent !== this.snakeLayer) this.snakeLayer.addChild(v.root)
+        v.root.zIndex = -s.mass
+        v.update(st.alpha, t, this.settings.quality, s.id === st.myId ? st.lookAngle : null, st.highlight?.has(s.id) ?? false)
+      }
+    }
+    for (const [id, v] of this.views) {
+      if (!present.has(id)) {
+        v.destroy()
+        this.views.delete(id)
+      }
+    }
+    // boost sparks
+    if (this.settings.quality > 0) {
+      for (const s of order) {
+        if (!s.boosting || !this.views.get(s.id)?.root.visible) continue
+        const tail = s.trail[s.trail.length - 1]
+        const skin = SKINS[s.skin] ?? SKINS[0]
+        if (Math.random() < 0.7) {
+          this.particles.emit(tail.x, tail.y, {
+            vx: (Math.random() - 0.5) * 40, vy: (Math.random() - 0.5) * 40,
+            life: 0.5, size: 3 + radiusFor(s.mass) * 0.25, color: skin.glow,
+          })
+        }
+        if (s.stage >= 3 && Math.random() < 0.5) {
+          const p = s.trail[Math.floor(Math.random() * s.trail.length)]
+          this.particles.emit(p.x, p.y, { life: 0.6, size: 2.5, color: 0xffffff, vx: 0, vy: 0 })
+        }
+      }
+    }
+
+    this.particles.update(dt)
+
+    // ---- ambient motes (parallax, biome-tinted) ----
+    for (const m of lite ? [] : this.motes) {
+      const px = (((m.x * sw - this.cam.x * z * m.z) % sw) + sw) % sw
+      const py = (((m.y * sh - this.cam.y * z * m.z + Math.sin(t * 0.3 + m.x * 10) * 20) % sh) + sh) % sh
+      m.s.x = px
+      m.s.y = py
+      m.s.scale.set(m.z * 0.45)
+      m.s.tint = m.x > 0.5 ? biome.accent : biome.color
+      m.s.alpha = 0.25 + 0.25 * Math.sin(t * 1.5 + m.y * 30)
+    }
+
+    // ---- minimap ----
+    this.minimap.visible = this.settings.minimap && st.myId != null
+    if (this.minimap.visible && this.frame % 4 === 0) this.drawMinimap(st, sw, sh)
+  }
+
+  private drawMinimap(st: FrameState, sw: number, sh: number): void {
+    const g = this.minimap
+    const size = Math.min(150, Math.max(96, Math.min(sw, sh) * 0.2))
+    const cx = sw - size / 2 - 18
+    const cy = sh - size / 2 - 18
+    const k = size / 2 / R
+    g.clear()
+    g.circle(cx, cy, size / 2 + 3).fill({ color: 0x05060f, alpha: 0.65 })
+    // biome sectors
+    for (let i = 0; i < 4; i++) {
+      const a0 = -Math.PI / 4 + (i * Math.PI) / 2
+      g.moveTo(cx, cy).arc(cx, cy, size / 2, a0, a0 + Math.PI / 2).closePath().fill({ color: BIOMES[1 + i].color, alpha: 0.13 })
+    }
+    g.circle(cx, cy, size / 2 * 0.28).fill({ color: BIOMES[0].color, alpha: 0.2 })
+    g.circle(cx, cy, size / 2).stroke({ width: 1.5, color: 0xff5c9a, alpha: 0.7 })
+    const top = [...st.snakes].filter((s) => s.alive).sort((a, b) => b.mass - a.mass).slice(0, 10)
+    for (const s of top) {
+      const h = s.trail[0]
+      g.circle(cx + h.x * k, cy + h.y * k, 2 + Math.min(4, radiusFor(s.mass) / 12)).fill({ color: (SKINS[s.skin] ?? SKINS[0]).glow, alpha: 0.85 })
+    }
+    const me = st.snakes.find((s) => s.id === st.myId && s.alive)
+    if (me) {
+      const h = me.trail[0]
+      g.circle(cx + h.x * k, cy + h.y * k, 4).fill({ color: 0xffffff })
+      g.circle(cx + h.x * k, cy + h.y * k, 7).stroke({ width: 1.5, color: 0xffffff, alpha: 0.6 })
+    }
+  }
+
+  get viewCount(): number {
+    return this.views.size
+  }
+}

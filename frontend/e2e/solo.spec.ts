@@ -1,0 +1,176 @@
+import { expect, test, type Page } from '@playwright/test'
+
+type Probe = {
+  alive: boolean
+  mass: number
+  angle: number
+  x: number
+  y: number
+  fps: number
+  bots: number
+  food: number
+  tick: number
+}
+
+// GPU-less CI runners render WebGL on the CPU: start at low quality there.
+test.beforeEach(async ({ page }) => {
+  if (process.env.CI) {
+    await page.addInitScript(() => localStorage.setItem('ns.settings', JSON.stringify({ quality: 0, music: false })))
+  }
+})
+
+async function probe(page: Page): Promise<Probe> {
+  return page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c = (window as any).__neurosnake
+    const p = c.session.player
+    return {
+      alive: !!p?.alive,
+      mass: p?.mass ?? 0,
+      angle: p?.angle ?? 0,
+      x: p?.trail[0].x ?? 0,
+      y: p?.trail[0].y ?? 0,
+      fps: Math.round(c.fps),
+      bots: c.session.world.snakes.filter((s: { alive: boolean; isBot: boolean }) => s.alive && s.isBot).length,
+      food: c.session.world.food.size,
+      tick: c.session.world.tick,
+    }
+  })
+}
+
+test('menu renders with a live arena behind it', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('menu')).toBeVisible()
+  await expect(page.getByTestId('game-canvas')).toBeVisible()
+  const t0 = await page.evaluate(() => (window as any).__neurosnake.session.world.tick)
+  await page.waitForTimeout(500)
+  const t1 = await page.evaluate(() => (window as any).__neurosnake.session.world.tick)
+  expect(t1).toBeGreaterThan(t0) // simulation is running in attract mode
+})
+
+test('solo: steer, boost, grow, die, respawn', async ({ page, isMobile }) => {
+  test.skip(!!isMobile, 'desktop control flow')
+  await page.goto('/')
+  await page.getByTestId('name-input').fill('E2E Viper')
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  await expect(page.getByTestId('leaderboard')).toContainText(/E2E Viper|You#\d+/)
+
+  // keep the player alive while we test controls
+  await page.evaluate(() => ((window as any).__neurosnake.session.player.shieldTicks = 100000))
+
+  // mouse steering: aim straight down (+y) and the heading converges to +PI/2
+  const box = (await page.getByTestId('game-canvas').boundingBox())!
+  await page.mouse.move(box.width / 2, box.height / 2 + 250)
+  await page.waitForTimeout(1500)
+  let p = await probe(page)
+  expect(Math.abs(p.angle - Math.PI / 2)).toBeLessThan(0.25)
+
+  // keyboard steering overrides the mouse
+  const before = p.angle
+  await page.keyboard.down('KeyD')
+  await page.waitForTimeout(300)
+  await page.keyboard.up('KeyD')
+  p = await probe(page)
+  expect(p.angle).not.toBeCloseTo(before, 1)
+
+  // boost: grant mass, hold Space, mass drains (food eaten on the way is counted back out)
+  await page.evaluate(() => {
+    const s = (window as any).__neurosnake.session.player
+    s.mass = 150
+    s.stats.foodEaten = 0
+  })
+  await page.keyboard.down('Space')
+  await expect.poll(() => page.evaluate(() => (window as any).__neurosnake.session.player.boosting)).toBe(true)
+  await expect
+    .poll(() => page.evaluate(() => {
+      const s = (window as any).__neurosnake.session.player
+      return s.mass - s.stats.foodEaten
+    }))
+    .toBeLessThan(147)
+  await page.keyboard.up('Space')
+  p = await probe(page)
+
+  // eating grows the snake: drop food right in front of the head
+  const m0 = p.mass
+  await page.evaluate(() => {
+    const c = (window as any).__neurosnake
+    const s = c.session.player
+    const h = s.trail[0]
+    for (let i = 1; i <= 6; i++) c.session.world.spawnFood(h.x + Math.cos(s.angle) * i * 12, h.y + Math.sin(s.angle) * i * 12, 3)
+  })
+  await page.waitForTimeout(600)
+  p = await probe(page)
+  expect(p.mass).toBeGreaterThan(m0 + 10)
+  await expect(page.getByTestId('hud-mass')).not.toHaveText('0')
+
+  // evolution: crossing a threshold updates the HUD stage
+  await page.evaluate(() => ((window as any).__neurosnake.session.player.mass = 240))
+  await expect(page.getByTestId('stage-name')).toHaveText('Predator')
+
+  // die by steering into the wall
+  await page.evaluate(() => {
+    const c = (window as any).__neurosnake
+    const s = c.session.player
+    s.shieldTicks = 0
+    c.session.world.killSnake(s, null, 'wall')
+  })
+  await expect(page.getByTestId('death-screen')).toBeVisible()
+  await expect(page.getByTestId('death-screen')).toContainText('edge of the arena')
+  await expect(page.getByTestId('death-mass')).toHaveText(/\d+/)
+
+  // spectate then instant respawn with Enter
+  await page.getByTestId('spectate-btn').click()
+  await expect(page.getByTestId('spectate')).toBeVisible()
+  await page.getByRole('button', { name: 'Respawn' }).click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  p = await probe(page)
+  expect(p.alive).toBe(true)
+  expect(p.mass).toBeLessThan(20)
+})
+
+test('real unscripted play: simulation keeps real time with 20 bots', async ({ page, isMobile }) => {
+  test.skip(!!isMobile, 'desktop perf')
+  await page.goto('/')
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  const box = (await page.getByTestId('game-canvas').boundingBox())!
+  const start = await probe(page)
+  const t0 = Date.now()
+  // wander in a slow circle for 6 seconds with no assistance
+  for (let i = 0; i < 30; i++) {
+    const a = i * 0.25
+    await page.mouse.move(box.width / 2 + Math.cos(a) * 200, box.height / 2 + Math.sin(a) * 200)
+    await page.waitForTimeout(200)
+  }
+  const p = await probe(page)
+  const tickRate = ((p.tick - start.tick) * 1000) / (Date.now() - t0)
+  console.log(`[perf] sim tick rate ${tickRate.toFixed(1)} Hz, render ${p.fps} FPS`)
+  expect(tickRate).toBeGreaterThan(18) // fixed 20 Hz step keeps up with the wall clock
+  if (process.env.E2E_GPU) expect(p.fps).toBeGreaterThan(45)
+  expect(p.bots).toBeGreaterThanOrEqual(12)
+  expect(p.food).toBeGreaterThan(1000)
+  // either still alive, or dead and shown the results screen: both are valid outcomes
+  if (!p.alive) await expect(page.getByTestId('death-screen')).toBeVisible()
+})
+
+test('mobile: touch stick steers and boost button works', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only')
+  await page.goto('/')
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  await page.evaluate(() => ((window as any).__neurosnake.session.player.shieldTicks = 100000))
+  const canvas = page.getByTestId('game-canvas')
+  const box = (await canvas.boundingBox())!
+  // drag a virtual stick to the left (angle ~ PI)
+  await canvas.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 7, clientX: 120, clientY: box.height - 160, isPrimary: true })
+  await canvas.dispatchEvent('pointermove', { pointerType: 'touch', pointerId: 7, clientX: 40, clientY: box.height - 160, isPrimary: true })
+  await page.waitForTimeout(1500)
+  const p = await probe(page)
+  expect(Math.abs(Math.abs(p.angle) - Math.PI)).toBeLessThan(0.2)
+  await expect(page.getByRole('button', { name: 'Boost' })).toBeVisible()
+  await page.evaluate(() => ((window as any).__neurosnake.session.player.mass = 120))
+  await page.getByRole('button', { name: 'Boost' }).dispatchEvent('pointerdown', { pointerType: 'touch' })
+  await page.waitForTimeout(400)
+  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.boosting)).toBe(true)
+})
