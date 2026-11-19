@@ -35,6 +35,8 @@ export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu }:
   const how =
     info.cause === 'wall' ? (
       <>You struck the edge of the arena</>
+    ) : info.cause === 'left' ? (
+      <>Your connection timed out</>
     ) : info.killerName ? (
       <>
         Devoured by <b>{info.killerName}</b>

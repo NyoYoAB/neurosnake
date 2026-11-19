@@ -14,7 +14,33 @@ npm run dev   # open http://localhost:5420
 
 Controls: mouse to steer, hold click / Space / W to boost. Keyboard: A/D or arrows. Touch: drag to steer, BOOST button.
 
+## Online play (local)
+
+```bash
+cd backend
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # Windows: .venvScriptspip
+.venv/bin/python -m uvicorn app.main:app --port 8000
+# in another terminal: cd frontend && npm run dev  (proxies /api and /ws to :8000)
+```
+
+Tests: `cd backend && .venv/bin/python -m pytest` · `cd frontend && npm test && npx playwright test` (starts its own server).
+
+Server settings come from `NS_*` environment variables (see `backend/app/settings.py`): `NS_ENV=production` requires `NS_SECRET`; `NS_DATABASE_URL` (e.g. `postgresql+asyncpg://...`); `NS_ALLOWED_ORIGINS`; `NS_STATIC_DIR` to serve the built frontend.
+
+## Deploy
+
+```bash
+cp .env.example .env        # set NS_SECRET, POSTGRES_PASSWORD, NS_ALLOWED_ORIGINS
+docker compose up -d --build
+```
+
+Put a TLS reverse proxy in front (WebSockets must pass through to `/ws`) and set `NS_TRUST_PROXY=true`. Monitoring: `/api/health` and Prometheus `/metrics`. Load test: `python backend/loadtest.py --url https://your-host --players 24`.
+
+## iOS app
+
+On a Mac with Xcode: `cd frontend && VITE_SERVER_URL=https://your-host npm run build:ios && npm run open:ios`, then sign and run. Add `capacitor://localhost` to `NS_ALLOWED_ORIGINS`. The web build is also installable from Safari (Share, then Add to Home Screen) and plays Solo offline.
+
 ## Stack
 
-React 19 + TypeScript + Vite 8 + PixiJS 8 (frontend) · FastAPI + WebSockets + SQLAlchemy + PostgreSQL/Redis (backend, in progress).
+React 19 + TypeScript + Vite 8 + PixiJS 8 (frontend) · FastAPI + WebSockets + SQLAlchemy + PostgreSQL/Redis (authoritative game server).
 No generative AI anywhere: all opponents are deterministic algorithms.

@@ -1,6 +1,6 @@
 # NeuroSnake — Implementation Status
 
-_Last updated: 2026-11-18 · branch `feature/us-01-playable-core` · story [US-01](https://github.com/NyoYoAB/neurosnake/issues/1)_
+_Last updated: 2026-11-19 · branch `feature/us-02-multiplayer` · stories [US-01](https://github.com/NyoYoAB/neurosnake/issues/1), [US-02](https://github.com/NyoYoAB/neurosnake/issues/3)_
 
 ## Architecture (decided)
 
@@ -12,12 +12,16 @@ _Last updated: 2026-11-18 · branch `feature/us-01-playable-core` · story [US-0
 | Body model | Head-path trail (head-first point list trimmed by arc length) | O(1) movement per tick; the client can rebuild bodies from head positions, so network snapshots stay small |
 | Rendering of bodies | Trail resampled every frame at `0.42·radius` from the interpolated head | Smooth sliding scales and smooth tail at any frame rate |
 | Audio | WebAudio synthesis at runtime (SFX + generative ambient pad) | Original sound with no asset licensing |
-| Backend (US-02) | FastAPI + WebSockets + Pydantic + SQLAlchemy (Postgres; SQLite locally) + Redis (optional) | Required stack |
+| Backend | FastAPI + WebSockets + Pydantic + SQLAlchemy (Postgres; SQLite locally) | Required stack; Redis is configured but not used yet (single instance) |
+| Netcode | Server-authoritative 20 Hz; per-client interest area; heads per tick, full trail on first sight, food as deltas; client plays snapshots from a 2-tick buffer | Bodies cost nothing on the wire; the renderer interpolates exactly as offline |
 
 ```
 frontend/src/game/sim/      deterministic simulation (world, bots, spatial hash, rng, config)
 frontend/src/game/render/   Pixi scene, procedural serpents, particles, biomes, textures
+frontend/src/game/net/      online session: snapshot buffer, NetWorld mirror, HTTP API
 frontend/src/game/          client orchestrator, local session, input, audio
+backend/app/sim/            Python port of the simulation (bit-identical RNG)
+backend/app/                FastAPI app, rooms, protocol, security, persistence
 frontend/src/ui/            React screens (menu, HUD, death, settings, touch)
 shared/game-config.json     tuning shared with the server
 ```
@@ -37,16 +41,37 @@ shared/game-config.json     tuning shared with the server
 - Death screen: killer or cause, peak and final mass, kills, best rank, survival time, peak stage, new-best badge. Respawn instantly (Enter), spectate (follows your killer, otherwise the leader), or return to the menu.
 - Settings (saved locally): graphics quality (glow layers), volume, music, names, minimap.
 
-## Test evidence (run locally on 2026-11-18, Windows 11, Node 22.23)
+## Done: Phase 2, Online Multiplayer Foundation (US-02)
+
+- **Authoritative Python server** (`backend/`): the simulation is ported rule for rule (movement, turn limit, boost drain and drops, eating, evolution, body and head-on collisions, wall, death food, spawn shield) with the same mulberry32 RNG (verified bit for bit against the TypeScript). One asyncio task per room ticks at 20 Hz; 20 bots cost about 2 ms per tick.
+- **Rooms:** Quick Play fills the busiest room with free slots (24 humans, bots top the arena up to 20 serpents). **Private Arena** creates a 6-character code (no 0/O/1/I) with 8 bots; friends join by code or by an invite link (`?arena=CODE`). Empty rooms close automatically.
+- **Guest sessions:** `POST /api/guest` issues an HMAC-signed token (90 days, no personal data). A dropped connection keeps the serpent gliding for 15 s, and reconnecting with the same token re-attaches to it (automatic client retries with backoff).
+- **Protocol and security:** every client message is validated by Pydantic (`extra=forbid`, bounded numbers, finite angles); 512-byte message cap; per-connection token-bucket rate limits with disconnect on abuse; 8 sockets per IP; origin allow-list; names normalised and stripped server-side; per-IP limits on guest and arena creation; strict security headers (CSP without `unsafe-eval`, `frame-ancestors 'none'`, nosniff, no-referrer, HSTS in production). `NS_SECRET` is mandatory in production. Slow clients get their queue dropped and a full resync instead of unbounded memory.
+- **Client:** `NetSession` buffers snapshots and plays them back one per tick with gentle speed-up or slow-down to hold a 2-tick buffer, so the existing renderer interpolates unchanged. Menu shows real server status (buttons are disabled with "Server offline" when it is unreachable), live player count, and this week's top scores. In game: arena code with one-click invite link, ping, reconnecting toast, and a disconnect dialog with the server's reason.
+- **Persistence:** every finished online life is stored (SQLAlchemy async; SQLite locally, Postgres via `NS_DATABASE_URL`). `GET /api/leaderboard?period=day|week|all` (Quick Play only) and `GET /api/me` (profile and last 10 matches).
+- **Operations:** `GET /api/health`, Prometheus-format `GET /metrics` (rooms, players, connections, rejections, tick time per room). The backend can serve the built frontend (`NS_STATIC_DIR`), which was verified in a browser under the strict CSP.
+
+## Done: Deployment, PWA and iOS shell (part of Phase 6)
+
+- **One production image** (`Dockerfile`): Node builds the client, a slim Python image runs the server as a non-root user and serves the client; health check included. `docker-compose.yml` adds PostgreSQL 16 with a read-only, no-new-privileges game container. Secrets come from `.env` (`.env.example` documents them; compose refuses to start without `NS_SECRET` and `POSTGRES_PASSWORD`).
+- **Caching:** hashed `/assets/*` are immutable for a year; `index.html`, `sw.js` and the manifest are `no-cache`, so deploys take effect immediately.
+- **Installable web app (PWA):** manifest, maskable and Apple touch icons, iOS full-screen meta tags, safe-area insets for notches. A service worker caches the shell so **Solo Survival works offline** (verified: installed, went offline, reloaded, played). Online play is never cached.
+- **iOS app (Capacitor 8):** `frontend/ios/` Xcode project with NeuroSnake icon (opaque 1024², App Store requirement) and splash, full-screen with no status bar, `ITSAppUsesNonExemptEncryption=false`. `VITE_SERVER_URL=https://your-server npm run build:ios` builds and syncs (it refuses to build without an https server URL), then `npm run open:ios` opens Xcode.
+- **CI:** a `docker` job builds the image, starts the compose stack with PostgreSQL and smoke-tests health, the page, CSP, guest creation (a database write) and the leaderboard query. The backend job also runs the server tests against a PostgreSQL service. A separate `iOS build` workflow (macOS runner, only when the native shell changes or on demand) compiles the app for the simulator without signing.
+- **Load test** (`backend/loadtest.py`, measured on this Windows laptop with the generator on the same machine): **24 players in one room plus bots: 17.7 ms per tick (budget 50 ms), about 94 kbit/s per player, no stalls.** **72 players in one process (3 rooms): delivery drops to about 13–14 snapshots/s.** The process is CPU-bound, so one process should host about one full room until rooms are spread across processes (see Pending). When a client falls behind, its queued messages are coalesced into one frame.
+
+## Test evidence (run locally on 2026-11-18/19, Windows 11, Node 22.23, Python 3.14)
 
 | Suite | Command | Result |
 |---|---|---|
 | Typecheck | `npm run typecheck` | clean |
-| Unit (Vitest) | `npm test` | **17/17 passed**: RNG determinism, formulas, movement, turn limit, boost drain and drops, eating, evolve event, body kill and credit, death-to-food, wall death, head-on, spawn shield, deterministic bot sim, bots survive and grow, perf budget |
-| E2E (Playwright) | `npx playwright test` | **5 passed, 3 skipped by design** (each test targets either the desktop or the mobile project) |
+| Unit (Vitest) | `npm test` | **21/21 passed**: snapshot mirror rebuilds bodies within 0.5 units of the simulation, death-then-drop, full resync, server ranking; RNG determinism, formulas, movement, turn limit, boost drain and drops, eating, evolve event, body kill and credit, death-to-food, wall death, head-on, spawn shield, deterministic bot sim, bots survive and grow, perf budget |
+| Backend (pytest) | `python -m pytest` | **25/25 passed** (adds static serving, cache headers and the CSP): RNG parity with TS, formulas, movement and turn limit, trimming, boost, eating and evolution, wall, body kill credit, spawn shield, bots survive, determinism; tokens (forgery, expiry), name cleaning, room codes, security headers, guest refresh, private room auth, bad hello, forged token, foreign origin, snapshots and input and ping and leaderboard and result recording, two players in a private arena, wrong code, reconnection to the same snake, oversized message |
+| Lint | `ruff check` + `ruff format --check` | clean |
+| E2E (Playwright) | `npx playwright test` | **10 passed, 6 skipped by design**, three consecutive runs. It starts the real server on :8011 |
 | Build | `npm run build` | OK, main chunk 584 KB (176 KB gzip) |
 
-E2E coverage: menu with live arena, mouse steering converges to the aimed heading, keyboard override, boost drains mass, eating grows the snake, stage HUD updates, death screen, spectate, respawn, 6 s of unscripted play, and touch joystick plus BOOST on a Pixel 7 profile.
+E2E coverage, online: Quick Play join, server-side steering, ticks streaming; Private Arena create, invite link pre-fills the code, friend joins, both see each other on the live leaderboard, leaving removes the serpent for others; wrong code error; server offline disables online buttons while Solo still works. Offline: menu with live arena, mouse steering converges to the aimed heading, keyboard override, boost drains mass, eating grows the snake, stage HUD updates, death screen, spectate, respawn, 6 s of unscripted play, and touch joystick plus BOOST on a Pixel 7 profile.
 
 **Measured performance**
 - Simulation: 20 bots plus the player cost **< 8 ms per tick** (enforced by a unit test; the 20 Hz budget is 50 ms).
@@ -59,20 +84,23 @@ E2E coverage: menu with live arena, mouse steering converges to the aimed headin
 2. Events raised outside `step()` were silently dropped. They are now queued for the next tick.
 3. Duplicate bot names appeared on the leaderboard.
 4. The first CI run failed: GPU-less runners timed out because every frame was fill-rate bound, and the sim lost ticks after its 0.25 s per-frame catch-up cap. Fixed with adaptive quality, a lighter low-quality mode, and full sim catch-up (capped at 1 s). A second CI run showed the sim at 8 Hz at 10 FPS: Pixi clamps `ticker.deltaMS` to 100 ms, so slower frames lost time. Frame time now comes from `performance.now()`. Reproduced and verified locally with `CI=1 E2E_NO_GPU=1 npx playwright test --retries=0`.
+5. The first US-02 CI run failed in every Python job: `requirements.txt` pinned SQLAlchemy without its asyncio extra, so a clean install lacked `greenlet` (the local venv happened to have it). Fixed with `SQLAlchemy[asyncio]` plus a `greenlet` pin, verified in a freshly created venv (25/25).
+6. The strict CSP blanked the production build (Pixi compiles shaders with `new Function`, and fonts are `data:` URLs). Fixed with `pixi.js/unsafe-eval` and `font-src data:`, verified in a browser.
 
 ## Pending (next stories)
 
 | Phase | Work | Status |
 |---|---|---|
-| 2 | Python authoritative server (mirrored sim), WebSocket rooms, Quick Play matchmaking, Private Arena codes, guest sessions, profiles, reconnection, snapshot interpolation | next |
+| 2+ | Several server processes with a Redis room directory (capacity beyond one full room per process); client-side prediction of your own head (today input shows after ping + ~100 ms buffer); binary snapshots; faster input parsing | planned |
 | 3 | Classes (Viper, Phantom, Titan, Storm, Venom) with abilities and cooldowns, evolution upgrade choices, Predator Instinct, mutations, energy storms | planned |
 | 4 | Biome gameplay (hazards, portals), Apex creature event, more creature art, mobile tuning | planned |
 | 5 | Accounts, XP and levels, missions, achievements, cosmetics, seasonal leaderboards, friends, match history | planned |
-| 6 | Docker Compose (Postgres, Redis), load tests, monitoring, deployment | planned |
+| 6 | Hosting and domain/TLS, App Store submission (Apple developer account, signing), dashboards for /metrics | needs owner accounts |
 
 ## Blockers
 
-- **Docker is not installed on this machine**, so Docker images can be written but not built or verified locally. CI can build them.
+- **Docker is not installed on this machine**, so the image and compose stack are verified only by the CI `docker` job (it was not run locally).
+- **No Mac here:** the iOS project was generated and configured on Windows but never compiled locally. The `iOS build` workflow compiles it on a macOS runner. Store release needs an Apple Developer account, signing, and a hosted server URL.
 - **Public deployment** needs a hosting account and credentials from the owner (none are configured for this repo).
 
 ## How to run

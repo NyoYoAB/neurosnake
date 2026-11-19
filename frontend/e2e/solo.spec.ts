@@ -165,9 +165,8 @@ test('mobile: touch stick steers and boost button works', async ({ page, isMobil
   // drag a virtual stick to the left (angle ~ PI)
   await canvas.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 7, clientX: 120, clientY: box.height - 160, isPrimary: true })
   await canvas.dispatchEvent('pointermove', { pointerType: 'touch', pointerId: 7, clientX: 40, clientY: box.height - 160, isPrimary: true })
-  await page.waitForTimeout(1500)
-  const p = await probe(page)
-  expect(Math.abs(Math.abs(p.angle) - Math.PI)).toBeLessThan(0.2)
+  // poll rather than sleep: under parallel load a fixed wait can sample mid-turn
+  await expect.poll(async () => Math.abs(Math.abs((await probe(page)).angle) - Math.PI), { timeout: 8_000 }).toBeLessThan(0.2)
   await expect(page.getByRole('button', { name: 'Boost' })).toBeVisible()
   await page.evaluate(() => ((window as any).__neurosnake.session.player.mass = 120))
   await page.getByRole('button', { name: 'Boost' }).dispatchEvent('pointerdown', { pointerType: 'touch' })

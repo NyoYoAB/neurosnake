@@ -49,8 +49,22 @@ export interface Snake {
   stats: SnakeStats
 }
 
+export type DeathCause = 'body' | 'head' | 'wall' | 'left'
+
 export type GameEvent =
-  | { type: 'death'; id: number; killer: number | null; x: number; y: number; mass: number; skin: number; cause: 'body' | 'head' | 'wall' }
+  | {
+      type: 'death'
+      id: number
+      killer: number | null
+      x: number
+      y: number
+      mass: number
+      skin: number
+      cause: DeathCause
+      /** victim / killer names (sent by the server, which may know snakes we cannot see) */
+      vn?: string
+      kn?: string | null
+    }
   | { type: 'eat'; id: number; x: number; y: number; value: number; color: number; foodId: number }
   | { type: 'evolve'; id: number; stage: number }
   | { type: 'spawn'; id: number }
@@ -346,7 +360,7 @@ export class World {
     s.stage = st
   }
 
-  killSnake(s: Snake, killer: Snake | null, cause: 'body' | 'head' | 'wall'): void {
+  killSnake(s: Snake, killer: Snake | null, cause: DeathCause): void {
     if (!s.alive) return
     s.alive = false
     const h = s.trail[0]

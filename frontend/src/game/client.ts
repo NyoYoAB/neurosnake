@@ -2,13 +2,24 @@ import { Application } from 'pixi.js'
 import { Audio } from './audio'
 import { Input } from './input'
 import { LocalSession } from './localSession'
+import { NetSession, type NetStatus } from './net/netSession'
 import { Scene, type Settings } from './render/scene'
 import type { RSnake } from './render/snakeView'
 import { CONFIG, lengthFor, stageFor, stageName } from './sim/config'
-import type { GameEvent } from './sim/world'
+import type { DeathCause, GameEvent } from './sim/world'
+
+export type GameMode = 'menu' | 'connecting' | 'playing' | 'dead'
+
+export interface NetHud {
+  status: NetStatus
+  error: string | null
+  room: string | null
+  mode: 'quick' | 'private'
+  ping: number
+}
 
 export interface HudState {
-  mode: 'menu' | 'playing' | 'dead'
+  mode: GameMode
   mass: number
   length: number
   kills: number
@@ -25,17 +36,19 @@ export interface HudState {
   feed: { id: number; text: string; t: number }[]
   banner: { text: string; sub: string; t: number } | null
   spectating: string | null
+  net: NetHud | null
 }
 
 export interface DeathInfo {
   killerName: string | null
-  cause: 'body' | 'head' | 'wall'
+  cause: DeathCause
   maxMass: number
   finalMass: number
   kills: number
   seconds: number
   bestRank: number
   newBest: boolean
+  online: boolean
 }
 
 export interface UserSettings extends Settings {
@@ -43,16 +56,25 @@ export interface UserSettings extends Settings {
   music: boolean
 }
 
+export interface OnlineOptions {
+  mode: 'quick' | 'private'
+  code?: string
+}
+
 const BEST_KEY = 'ns.best'
 
-/** Owns the Pixi app, the active session, input, audio and the HUD feed. */
+type Session = LocalSession | NetSession
+
+/** Owns the Pixi app, the active session (offline or online), input, audio and the HUD feed. */
 export class GameClient {
   app!: Application
   scene!: Scene
   input!: Input
   audio = new Audio()
-  session!: LocalSession
-  mode: HudState['mode'] = 'menu'
+  /** offline world: Solo Survival, and the live attract-mode arena behind the menu */
+  local!: LocalSession
+  session!: Session
+  mode: GameMode = 'menu'
   focusId: number | null = null
   private listeners = new Set<(h: HudState) => void>()
   private deathListeners = new Set<(d: DeathInfo) => void>()
@@ -65,7 +87,12 @@ export class GameClient {
   private name = 'Serpent'
   private skin = 0
   private destroyed = false
+  private lastKillerId: number | null = null
   best = Number(localStorage.getItem(BEST_KEY) ?? 0)
+
+  get net(): NetSession | null {
+    return this.session instanceof NetSession ? this.session : null
+  }
 
   async mount(host: HTMLElement): Promise<void> {
     this.app = new Application()
@@ -86,7 +113,8 @@ export class GameClient {
     this.scene = new Scene(this.app)
     this.input = new Input(this.app.canvas)
     this.input.onKey = (code) => this.onKey(code)
-    this.session = new LocalSession()
+    this.local = new LocalSession()
+    this.session = this.local
     this.app.renderer.on('resize', () => this.scene.resize())
     // Pixi clamps ticker.deltaMS to 1000/minFPS (100 ms), which would run the game in slow
     // motion on very slow devices; measure real elapsed time instead.
@@ -120,10 +148,11 @@ export class GameClient {
   }
 
   startSolo(name: string, skin: number): void {
+    this.leaveOnline()
     this.name = name
     this.skin = skin
     this.audio.unlock()
-    const p = this.session.spawnPlayer(name, skin)
+    const p = this.local.spawnPlayer(name, skin)
     this.focusId = p.id
     this.input.targetAngle = p.angle
     this.mode = 'playing'
@@ -131,26 +160,72 @@ export class GameClient {
     this.emitHud()
   }
 
+  /** Joins an online arena; the HUD reports progress through `net.status`. */
+  startOnline(name: string, skin: number, opts: OnlineOptions): void {
+    this.leaveOnline()
+    if (this.local.player) {
+      this.local.world.removeSnake(this.local.player.id)
+      this.local.player = null
+    }
+    this.name = name
+    this.skin = skin
+    this.audio.unlock()
+    const net = new NetSession({
+      mode: opts.mode,
+      code: opts.code,
+      name,
+      skin,
+      view: () => this.viewHalfSize(),
+    })
+    net.onStatus = () => this.emitHud()
+    this.session = net
+    this.focusId = null
+    this.mode = 'connecting'
+    this.feed = []
+    this.emitHud()
+    void net.connect()
+  }
+
+  private viewHalfSize(): { vw: number; vh: number } {
+    // ask for what we see now, with room for the camera zooming out as we grow
+    const z = Math.max(0.3, this.scene.cam.zoom * 0.85)
+    return { vw: this.app.screen.width / 2 / z, vh: this.app.screen.height / 2 / z }
+  }
+
+  private leaveOnline(): void {
+    const net = this.net
+    if (net) {
+      net.close()
+      this.session = this.local
+    }
+  }
+
   respawn(): void {
-    this.startSolo(this.name, this.skin)
+    const net = this.net
+    if (net) {
+      net.respawn(this.name, this.skin)
+      this.mode = 'connecting'
+      this.emitHud()
+    } else this.startSolo(this.name, this.skin)
   }
 
   spectate(): void {
-    const p = this.session.player
+    if (this.net) return // the server already follows our killer, or the leader
     const killer = this.lastKillerId != null ? this.session.world.getSnake(this.lastKillerId) : undefined
     const target = killer?.alive ? killer : this.session.world.leaderboard()[0]
     if (target) this.focusId = target.id
-    void p
   }
 
   toMenu(): void {
-    if (this.session.player) {
-      this.session.world.removeSnake(this.session.player.id)
-      this.session.player = null
+    this.leaveOnline()
+    if (this.local.player) {
+      this.local.world.removeSnake(this.local.player.id)
+      this.local.player = null
     }
     this.focusId = null
     this.mode = 'menu'
     this.audio.boost(false)
+    this.wasBoosting = false
     this.emitHud()
   }
 
@@ -158,14 +233,14 @@ export class GameClient {
     this.input?.setTouchBoost(on)
   }
 
-  private lastKillerId: number | null = null
-
   private onKey(code: string): void {
     if (this.mode === 'dead' && code === 'Enter') this.respawn()
   }
 
   private frame(dt: number): void {
     this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05
+    // the offline arena keeps living behind menus (and is paused while online)
+    if (this.session !== this.local && this.mode === 'menu') this.session = this.local
     const s = this.session
     const byId = new Map<number, RSnake>()
     for (const sn of s.world.snakes) byId.set(sn.id, sn)
@@ -174,9 +249,22 @@ export class GameClient {
       p.targetAngle = this.input.targetAngle
       p.boostInput = this.input.boost
     })
-    for (const sn of s.world.snakes) byId.set(sn.id, sn)
+    for (const sn of s.world.snakes) if (!byId.has(sn.id)) byId.set(sn.id, sn)
     this.handleEvents(events, byId)
     this.scene.onEvents(events, byId, s.player?.id ?? null)
+
+    const net = this.net
+    if (net) {
+      if (this.mode === 'connecting' && net.player?.alive) {
+        this.mode = 'playing'
+        this.focusId = net.player.id
+        this.input.targetAngle = net.player.angle
+        this.banner = { text: stageName(net.player.stage), sub: net.mode === 'private' ? `Arena ${net.room}` : 'Quick Play', t: performance.now() }
+        this.emitHud()
+      } else if (this.mode === 'dead' || this.mode === 'connecting') {
+        if (net.world.focusId != null) this.focusId = net.world.focusId
+      }
+    }
 
     const me = s.player
     const boosting = !!(me?.alive && me.boosting)
@@ -233,6 +321,7 @@ export class GameClient {
 
   private handleEvents(events: GameEvent[], byId: Map<number, RSnake>): void {
     const me = this.session.player
+    const playing = this.mode === 'playing'
     for (const e of events) {
       if (e.type === 'eat' && me && e.id === me.id) this.audio.eat(e.value)
       else if (e.type === 'evolve' && me && e.id === me.id) {
@@ -241,7 +330,9 @@ export class GameClient {
       } else if (e.type === 'death') {
         const victim = byId.get(e.id)
         const killer = e.killer != null ? byId.get(e.killer) : undefined
-        if (me && e.id === me.id) {
+        const victimName = victim?.name ?? e.vn
+        const killerName = killer?.name ?? e.kn ?? null
+        if (me && e.id === me.id && playing) {
           this.audio.death()
           this.audio.boost(false)
           this.wasBoosting = false
@@ -253,35 +344,55 @@ export class GameClient {
           }
           this.mode = 'dead'
           const info: DeathInfo = {
-            killerName: killer?.name ?? null,
+            killerName,
             cause: e.cause,
             maxMass: Math.floor(me.stats.maxMass),
             finalMass: Math.floor(e.mass),
             kills: me.kills,
-            seconds: Math.round((this.session.world.tick - me.stats.bornTick) / CONFIG.tickRate),
+            seconds: Math.max(0, Math.round((this.session.world.tick - me.stats.bornTick) / CONFIG.tickRate)),
             bestRank: me.stats.bestRank,
             newBest,
+            online: !!this.net,
           }
           for (const fn of this.deathListeners) fn(info)
         } else if (me && e.killer === me.id) {
           this.audio.kill()
-          this.pushFeed(`You devoured ${victim?.name ?? 'a serpent'}`)
+          this.pushFeed(`You devoured ${victimName ?? 'a serpent'}`)
         } else {
           const p = this.scene.headPos.get(me?.id ?? -1)
           if (p) {
             const d = Math.hypot(p.x - e.x, p.y - e.y)
             this.audio.distantDeath(Math.max(0, 1 - d / 1400))
           }
-          if (killer && victim && victim.mass > 150) this.pushFeed(`${killer.name} ate ${victim.name}`)
+          if (killerName && victimName && e.mass > 150) this.pushFeed(`${killerName} ate ${victimName}`)
         }
       }
     }
   }
 
-  private emitHud(): void {
+  private ranking(): { top: HudState['leaderboard']; rank: number; total: number } {
     const s = this.session
     const me = s.player
+    if (s instanceof NetSession) {
+      const w = s.world
+      return {
+        top: w.top.map((x) => ({ ...x, mass: Math.floor(x.mass), me: !!me?.alive && x.id === me.id })),
+        rank: me?.alive ? w.rank : 0,
+        total: w.total,
+      }
+    }
     const lb = s.world.leaderboard()
+    return {
+      top: lb.slice(0, 10).map((x) => ({ id: x.id, name: x.name, mass: Math.floor(x.mass), me: x === me, skin: x.skin })),
+      rank: me?.alive ? lb.indexOf(me) + 1 : 0,
+      total: lb.length,
+    }
+  }
+
+  private emitHud(): void {
+    if (!this.session) return
+    const s = this.session
+    const me = s.player
     const mass = me?.alive ? me.mass : 0
     const stage = stageFor(mass)
     const cur = CONFIG.stages.find((x) => x.id === stage)!
@@ -290,30 +401,34 @@ export class GameClient {
     this.feed = this.feed.filter((f) => now - f.t < 5000)
     if (this.banner && now - this.banner.t > 3200) this.banner = null
     const focus = this.focusId != null ? s.world.getSnake(this.focusId) : undefined
+    const rk = this.ranking()
+    const net = this.net
     const h: HudState = {
       mode: this.mode,
       mass: Math.floor(mass),
       length: Math.round(lengthFor(mass)),
       kills: me?.kills ?? 0,
-      rank: me?.alive ? lb.indexOf(me) + 1 : 0,
-      total: lb.length,
+      rank: rk.rank,
+      total: rk.total,
       stage,
       stageName: stageName(stage),
       stageProgress: next ? (mass - cur.mass) / (next.mass - cur.mass) : 1,
       nextStage: next?.name ?? null,
       boosting: !!me?.boosting,
-      leaderboard: lb.slice(0, 10).map((x) => ({ id: x.id, name: x.name, mass: Math.floor(x.mass), me: x === me, skin: x.skin })),
+      leaderboard: rk.top,
       fps: Math.round(this.fps),
       best: this.best,
       feed: this.feed,
       banner: this.banner,
       spectating: this.mode === 'dead' && focus && focus !== me && focus.alive ? focus.name : null,
+      net: net ? { status: net.status, error: net.error, room: net.room, mode: net.mode, ping: net.ping } : null,
     }
     for (const fn of this.listeners) fn(h)
   }
 
   destroy(): void {
     this.destroyed = true
+    this.net?.close()
     this.input?.dispose()
     this.audio.boost(false)
     // if init() is still pending, mount() destroys the app once it resolves
