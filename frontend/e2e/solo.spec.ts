@@ -282,6 +282,17 @@ test('biome terrain: a portal jump, the region toast and a lava death', async ({
     c.pushFeed = (text: string) => (seen.push(text), push(text))
     const s = c.session
     const me = s.player
+    // record our portal jumps as they happen
+    const warps: { x0: number; x1: number }[] = ((window as any).__warps = [])
+    const step = s.world.step.bind(s.world)
+    s.world.step = () => {
+      step()
+      for (const e of s.world.events) if (e.type === 'warp' && e.id === me.id) warps.push(e)
+    }
+    // we are now in the core (whatever biome we spawned in): the region hint is skipped when hopping straight
+    // back to the previous region, and the HUD samples biomes too coarsely to be sure to see our short stay here
+    c.lastBiome = 0
+    c.prevBiome = -1
     const gate = s.world.terrain.portals[0]
     const x = gate.x - gate.r - 6
     me.trail = Array.from({ length: 30 }, (_, i) => ({ x: x - i * 4, y: gate.y }))
@@ -291,8 +302,10 @@ test('biome terrain: a portal jump, the region toast and a lava death', async ({
     me.angle = me.targetAngle = 0
     me.shieldTicks = 100000
   })
-  await expect.poll(() => page.evaluate(() => (window as any).__neurosnake.session.player.warpTick)).toBeGreaterThanOrEqual(0) // eslint-disable-line @typescript-eslint/no-explicit-any
-  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.trail[0].x)).toBeLessThan(-2000) // eslint-disable-line @typescript-eslint/no-explicit-any
+  await expect.poll(() => page.evaluate(() => (window as any).__warps.length)).toBeGreaterThan(0) // eslint-disable-line @typescript-eslint/no-explicit-any
+  const warp = await page.evaluate(() => (window as any).__warps[0]) // eslint-disable-line @typescript-eslint/no-explicit-any
+  expect(warp.x0).toBeGreaterThan(400) // in through the east gate...
+  expect(warp.x1).toBeLessThan(-2000) // ...out on the far west side
   await expect.poll(() => page.evaluate(() => (window as any).__toasts.join('|'))).toContain('Volcanic Rift') // eslint-disable-line @typescript-eslint/no-explicit-any
   await expect(page.getByTestId('hud')).toHaveAttribute('data-biome', 'Volcanic Rift')
 
