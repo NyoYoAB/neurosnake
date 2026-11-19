@@ -303,3 +303,16 @@ input[type='range'] { accent-color: var(--aurora); width: 140px; }
 .apex-fill { height: 100%; background: linear-gradient(90deg, #ff3b5c, #ffc94a); box-shadow: 0 0 14px rgba(255, 59, 92, .7); transition: width .25s ease-out; }
 .apex-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; opacity: .85; }
 @media (max-width: 640px) { .apex-bar { top: 64px; } }
+
+/* accounts */
+.account-btn { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-tabs { margin: 4px 0 10px; }
+.account-note { font-size: 13px; opacity: .75; line-height: 1.45; margin: 6px 0 12px; }
+.account-who { margin: 4px 0 14px; }
+.account-form { display: grid; gap: 12px; }
+.account-form label { display: grid; gap: 6px; font-size: 13px; letter-spacing: .04em; }
+.account-form input { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(143, 247, 255, .3); background: rgba(5, 6, 15, .7); color: inherit; }
+.account-form input:focus-visible { outline: 2px solid #8ff7ff; outline-offset: 1px; }
+.account-submit { margin-top: 4px; }
+.account-ok { color: #7dffb0; font-size: 13px; }
+.account-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }

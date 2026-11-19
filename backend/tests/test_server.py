@@ -1,5 +1,4 @@
 import json
-import os
 import time
 
 import pytest
@@ -8,23 +7,7 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.security import clean_name, new_room_code, sign_token, valid_room_code, verify_token
 from app.settings import Settings
-
-SECRET = "test-secret-please-ignore"
-
-
-@pytest.fixture
-def client(tmp_path):
-    # CI also runs this suite against PostgreSQL (NS_TEST_DATABASE_URL)
-    url = os.environ.get("NS_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
-    settings = Settings(secret=SECRET, database_url=url, reconnect_grace_s=2.0)
-    with TestClient(create_app(settings)) as c:
-        yield c
-
-
-def guest(client: TestClient, name: str = "Tester") -> str:
-    r = client.post("/api/guest", json={"name": name})
-    assert r.status_code == 200
-    return r.json()["token"]
+from tests.helpers import SECRET, guest
 
 
 def recv_until(ws, pred, limit: int = 200):

@@ -13,6 +13,8 @@ export function wsUrl(): string {
 }
 
 const TOKEN_KEY = 'ns.token'
+/** signed-in username, kept for display while offline (the token is what proves it) */
+const ACCOUNT_KEY = 'ns.account'
 
 async function call<T>(path: string, init: RequestInit = {}, timeoutMs = 6000): Promise<T> {
   const ctl = new AbortController()
@@ -97,6 +99,8 @@ export interface Profile {
   totalKills: number
   bestMass: number
   recent: { mode: string; maxMass: number; kills: number; seconds: number; bestRank: number; at: string | null }[]
+  /** username when this identity has an account */
+  account: string | null
 }
 
 export async function myProfile(): Promise<Profile | null> {
@@ -106,3 +110,55 @@ export async function myProfile(): Promise<Profile | null> {
 }
 
 export const ARENA_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/
+
+// ---------------- accounts ----------------
+interface AccountReply {
+  username: string
+  guestId: string
+  token: string
+}
+
+function json(body: unknown, token?: string | null): RequestInit {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  return { method: 'POST', headers, body: JSON.stringify(body) }
+}
+
+function signedIn(r: AccountReply): AccountReply {
+  localStorage.setItem(TOKEN_KEY, r.token)
+  localStorage.setItem(ACCOUNT_KEY, r.username)
+  return r
+}
+
+export function storedAccount(): string | null {
+  return localStorage.getItem(ACCOUNT_KEY)
+}
+
+/** Turns the current guest identity (created first if needed) into an account, keeping its stats. */
+export async function register(name: string, username: string, password: string): Promise<AccountReply> {
+  const token = await guestToken(name)
+  return signedIn(await call<AccountReply>('/api/account/register', json({ username, password }, token), 15000))
+}
+
+/** Signs in: this device switches to the account's identity. */
+export async function login(username: string, password: string): Promise<AccountReply> {
+  return signedIn(await call<AccountReply>('/api/account/login', json({ username, password }), 15000))
+}
+
+/** Changes the password; every other session is signed out. */
+export async function changePassword(current: string, next: string): Promise<void> {
+  const r = await call<{ token: string }>('/api/account/password', json({ current, new: next }, storedToken()), 15000)
+  localStorage.setItem(TOKEN_KEY, r.token)
+}
+
+/** Forgets the session on this device; the next online game starts a fresh guest. */
+export function logout(): void {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(ACCOUNT_KEY)
+}
+
+/** Keeps the stored username in step with the server (e.g. signed out elsewhere after a password change). */
+export function syncAccount(account: string | null): void {
+  if (account) localStorage.setItem(ACCOUNT_KEY, account)
+  else localStorage.removeItem(ACCOUNT_KEY)
+}
