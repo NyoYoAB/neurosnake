@@ -23,6 +23,8 @@ export interface FrameState {
   lookAngle: number | null
   /** ids of snakes to draw highlighted (e.g. Predator Instinct) */
   highlight?: Set<number>
+  /** Predator Instinct strength 0..1 (0 = off) */
+  instinct?: number
 }
 
 export interface Settings {
@@ -54,6 +56,8 @@ export class Scene {
   private hud = new Container()
   private motes: { s: Sprite; x: number; y: number; z: number }[] = []
   private minimap = new Graphics()
+  private instinctWorld = new Graphics()
+  private instinctHud = new Graphics()
   private moteLayer!: Container
   private boundary = new Graphics()
   private foodSprites: Sprite[] = []
@@ -76,7 +80,7 @@ export class Scene {
     this.buildNebula()
     this.buildDecor()
     this.drawBoundary()
-    this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.foodLayer, this.snakeLayer, this.particles.layer)
+    this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.foodLayer, this.snakeLayer, this.particles.layer, this.instinctWorld)
     const moteLayer = (this.moteLayer = new Container())
     moteLayer.blendMode = 'add'
     const rng = new Rng(99)
@@ -86,7 +90,7 @@ export class Scene {
       moteLayer.addChild(s)
       this.motes.push({ s, x: rng.next(), y: rng.next(), z: 0.2 + rng.next() * 0.6 })
     }
-    this.hud.addChild(this.minimap)
+    this.hud.addChild(this.instinctHud, this.minimap)
     app.stage.addChild(this.floor, this.world, moteLayer, this.hud)
   }
 
@@ -205,6 +209,9 @@ export class Scene {
           this.particles.shockwave(p.x, p.y, col, e.cls === STORM ? classOf(STORM).surgeRadius! / 1.6 : 40)
           if (this.settings.quality > 0) this.particles.burst(p.x, p.y, 24, [col, 0xffffff], 220, 3, 0.6)
         }
+      } else if (e.type === 'upgrade') {
+        const p = this.headPos.get(e.id)
+        if (p && this.isVisible(p.x, p.y, 200)) this.particles.burst(p.x, p.y, 18, [0xffd76a, 0xffffff], 160, 2.5, 0.7)
       } else if (e.type === 'evolve') {
         const p = this.headPos.get(e.id)
         const sn = byId.get(e.id)
@@ -372,9 +379,68 @@ export class Scene {
       m.s.alpha = 0.25 + 0.25 * Math.sin(t * 1.5 + m.y * 30)
     }
 
+    this.drawInstinct(st, sw, sh)
+
     // ---- minimap ----
     this.minimap.visible = this.settings.minimap && st.myId != null
     if (this.minimap.visible && this.frame % 4 === 0) this.drawMinimap(st, sw, sh)
+  }
+
+  /**
+   * Predator Instinct: rings around nearby serpents (red: threat, green: prey), arrows at the
+   * screen edge for those out of view, and gold markers on rich remains. Uses only what the
+   * client already knows, so it reveals nothing the server did not send.
+   */
+  private drawInstinct(st: FrameState, sw: number, sh: number): void {
+    const gw = this.instinctWorld, gh = this.instinctHud
+    gw.clear()
+    gh.clear()
+    const k = st.instinct ?? 0
+    const me = k > 0 ? st.snakes.find((s) => s.id === st.myId && s.alive) : undefined
+    if (!me) return
+    const I = CONFIG.instinct
+    const mp = this.headPos.get(me.id) ?? me.trail[0]
+    const z = this.cam.zoom
+    const pulse = 0.75 + 0.25 * Math.sin(this.time * 8)
+    gh.rect(0, 0, sw, sh).fill({ color: 0x2a0a3a, alpha: 0.16 * k })
+    for (const o of st.snakes) {
+      if (!o.alive || o.id === me.id) continue
+      const p = this.headPos.get(o.id) ?? o.trail[0]
+      const dx = p.x - mp.x, dy = p.y - mp.y
+      const d = Math.hypot(dx, dy)
+      if (d > I.range) continue
+      const threat = o.mass > me.mass * I.threat
+      const prey = o.mass < me.mass * I.prey
+      if (!threat && !prey) continue
+      const col = threat ? 0xff3b5c : 0x5cff9a
+      const near = 1 - d / I.range
+      const sx = sw / 2 + (p.x - this.cam.x) * z
+      const sy = sh / 2 + (p.y - this.cam.y) * z
+      const m = 26
+      if (sx > m && sx < sw - m && sy > m && sy < sh - m) {
+        const r = radiusFor(o.mass) * 2.4 + 10
+        gw.circle(p.x, p.y, r * (threat ? 1 + 0.15 * pulse : 1)).stroke({ width: 3 / z, color: col, alpha: k * (0.5 + 0.5 * near) })
+        if (threat) gw.circle(p.x, p.y, r * 1.6).stroke({ width: 1.5 / z, color: col, alpha: k * 0.3 * pulse })
+      } else {
+        // edge arrow pointing at the off-screen serpent
+        const a = Math.atan2(sy - sh / 2, sx - sw / 2)
+        const ex = Math.cos(a), ey = Math.sin(a)
+        const t = Math.min((sw / 2 - m) / Math.abs(ex || 1e-6), (sh / 2 - m) / Math.abs(ey || 1e-6))
+        const ax = sw / 2 + ex * t, ay = sh / 2 + ey * t
+        const size = 9 + Math.min(10, radiusFor(o.mass) / 3)
+        gh.moveTo(ax + ex * size, ay + ey * size)
+          .lineTo(ax - ex * size * 0.6 - ey * size * 0.7, ay - ey * size * 0.6 + ex * size * 0.7)
+          .lineTo(ax - ex * size * 0.6 + ey * size * 0.7, ay - ey * size * 0.6 - ex * size * 0.7)
+          .closePath()
+          .fill({ color: col, alpha: k * (0.45 + 0.55 * near) })
+      }
+    }
+    // opportunities: rich remains nearby
+    const view = Math.max(sw, sh) / 2 / z
+    st.food.queryFood(mp.x, mp.y, Math.min(view, I.range), (f) => {
+      if (f.value < 4) return
+      gw.circle(f.x, f.y, f.r + 7).stroke({ width: 2 / z, color: 0xffd76a, alpha: k * 0.55 * pulse })
+    })
   }
 
   private drawMinimap(st: FrameState, sw: number, sh: number): void {

@@ -215,6 +215,11 @@ class Room:
         p.cls = cls
         self._spawn_player(p)
 
+    def pick_upgrade(self, p: Player, index: int) -> None:
+        s = p.snake
+        if s is not None and s.alive and 0 <= index < len(s.offer):
+            s.pick_input = index  # applied at the start of the next tick
+
     def set_input(self, p: Player, angle: float, boost: bool, ability: bool = False) -> None:
         s = p.snake
         if s is None or not s.alive:
@@ -466,6 +471,9 @@ class Room:
         if me is not None and me.alive:
             msg["kl"] = me.kills
             msg["ab"] = [me.ability_cd, me.ability_ticks]
+            msg["up"] = me.ups
+            if me.offer:
+                msg["of"] = me.offer
         if p.pending_dead is not None:
             msg["dead"] = p.pending_dead
             p.pending_dead = None

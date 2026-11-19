@@ -1,4 +1,4 @@
-import { CONFIG, lengthFor, stageFor } from '../sim/config'
+import { CONFIG, UPGRADES, lengthFor, stageFor } from '../sim/config'
 import { IdGrid } from '../sim/spatial'
 import type { Food, GameEvent, Snake } from '../sim/world'
 
@@ -21,6 +21,10 @@ export interface Snapshot {
   kl?: number
   /** your ability: [cooldown ticks, active ticks] */
   ab?: [number, number]
+  /** your upgrade counts by upgrade id */
+  up?: number[]
+  /** upgrade ids you are being offered (absent: no pending choice) */
+  of?: number[]
   dead?: DeadInfo
   lb?: [number, string, number, number][]
   tot?: number
@@ -171,6 +175,8 @@ export class NetWorld {
         me.abilityCd = m.ab[0]
         me.abilityTicks = m.ab[1]
       }
+      if (me && m.up) me.ups = m.up
+      if (me) me.offer = m.of ?? []
     }
     if (m.lb) {
       this.top = m.lb.map(([id, name, mass, skin]) => ({ id, name, mass, skin }))
@@ -211,6 +217,11 @@ export class NetWorld {
       abilityTicks: n.f & 4 ? 1 : 0,
       abilityInput: false,
       surge: false,
+      ups: UPGRADES.map(() => 0),
+      offer: [],
+      offersQueued: 0,
+      peakStage: 1,
+      pickInput: -1,
       dropAcc: 0,
       stats: { bornTick: tick, maxMass: existing?.stats.maxMass ?? n.m, foodEaten: 0, bestRank: 999 },
     }

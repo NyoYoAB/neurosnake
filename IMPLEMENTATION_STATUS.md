@@ -65,6 +65,22 @@ Pick a class in the menu (remembered between sessions). Each has a signature abi
 
 Bots get a random class and use abilities situationally (Viper dashes when hunting, Phantom and Titan defend when danger is high, Storm surges near rich food, Venom corrodes nearby rivals). Protocol: `cls` in `hello`/`spawn`, `x` in input, flag 4 (ability active) and `c` (class) in snapshots, your own `ab: [cooldown, active]`. The wall still kills everyone; the spawn shield still blocks Venom drain.
 
+## Done: Phase 3, Evolution choices and Predator Instinct (US-04)
+
+- **Evolution Choice:** each new stage reached in a life (Hunter, Predator, Titan, Leviathan) offers 3 random upgrades; pick with **1 / 2 / 3** or tap a card. Play continues while the cards are up. Skipping several stages at once queues one offer per stage. Shrinking back below a stage and regrowing gives nothing extra. Bots take an upgrade as well. The server decides online: offers are rolled by the simulation, and the client only sends `{t:"up", i}`.
+
+| Upgrade | Effect per level | Max |
+|---|---|---|
+| Swift Fins | +8% movement speed | 3 |
+| Coil Muscles | +15% turning | 3 |
+| Gravity Maw | +35% food reach | 3 |
+| Deep Lungs | boosting burns 20% less mass | 2 |
+| Quick Nerve | ability cooldown -15% | 3 |
+| Iron Scales | head-ons count you as 15% heavier | 2 |
+| Glutton | food worth 12% more | 2 |
+
+- **Predator Instinct** (**R** or the Instinct button, 4 s, 18 s cooldown): a sensory pulse that rings nearby serpents red (threat: over 15% heavier) or green (prey: under 80% of your mass), points edge arrows at those off screen, and marks rich remains in gold. It runs in the client and uses only data the client already receives, so it gives no information advantage online.
+
 ## Done: Deployment, PWA and iOS shell (part of Phase 6)
 
 - **One production image** (`Dockerfile`): Node builds the client, a slim Python image runs the server as a non-root user and serves the client; health check included. `docker-compose.yml` adds PostgreSQL 16 with a read-only, no-new-privileges game container. Secrets come from `.env` (`.env.example` documents them; compose refuses to start without `NS_SECRET` and `POSTGRES_PASSWORD`).
@@ -79,11 +95,11 @@ Bots get a random class and use abilities situationally (Viper dashes when hunti
 | Suite | Command | Result |
 |---|---|---|
 | Typecheck | `npm run typecheck` | clean |
-| Unit (Vitest) | `npm test` | **29/29 passed** (US-03 adds 8 ability tests: activation, duration and cooldown, Viper dash speed and no cost, Phantom phasing vs. the same fatal crash without it, Titan body immunity and head-on win, Storm surge, Venom drain, richer Venom kills): snapshot mirror rebuilds bodies within 0.5 units of the simulation, death-then-drop, full resync, server ranking; RNG determinism, formulas, movement, turn limit, boost drain and drops, eating, evolve event, body kill and credit, death-to-food, wall death, head-on, spawn shield, deterministic bot sim, bots survive and grow, perf budget |
-| Backend (pytest) | `python -m pytest` | **31/31 passed** (US-03 adds the same ability scenarios in Python plus an ability round trip over the socket) (adds static serving, cache headers and the CSP): RNG parity with TS, formulas, movement and turn limit, trimming, boost, eating and evolution, wall, body kill credit, spawn shield, bots survive, determinism; tokens (forgery, expiry), name cleaning, room codes, security headers, guest refresh, private room auth, bad hello, forged token, foreign origin, snapshots and input and ping and leaderboard and result recording, two players in a private arena, wrong code, reconnection to the same snake, oversized message |
+| Unit (Vitest) | `npm test` | **37/37 passed** (US-04 adds 8 upgrade tests: offer on new stage, pick once, once per life, queued offers, maxed never offered, Swift Fins, Iron Scales, Glutton; US-03 adds 8 ability tests: activation, duration and cooldown, Viper dash speed and no cost, Phantom phasing vs. the same fatal crash without it, Titan body immunity and head-on win, Storm surge, Venom drain, richer Venom kills): snapshot mirror rebuilds bodies within 0.5 units of the simulation, death-then-drop, full resync, server ranking; RNG determinism, formulas, movement, turn limit, boost drain and drops, eating, evolve event, body kill and credit, death-to-food, wall death, head-on, spawn shield, deterministic bot sim, bots survive and grow, perf budget |
+| Backend (pytest) | `python -m pytest` | **37/37 passed** (US-04 adds the upgrade scenarios in Python and an offer/pick round trip over the socket; US-03 adds the same ability scenarios in Python plus an ability round trip over the socket) (adds static serving, cache headers and the CSP): RNG parity with TS, formulas, movement and turn limit, trimming, boost, eating and evolution, wall, body kill credit, spawn shield, bots survive, determinism; tokens (forgery, expiry), name cleaning, room codes, security headers, guest refresh, private room auth, bad hello, forged token, foreign origin, snapshots and input and ping and leaderboard and result recording, two players in a private arena, wrong code, reconnection to the same snake, oversized message |
 | Lint | `ruff check` + `ruff format --check` | clean |
-| E2E (Playwright) | `npx playwright test` | **12 passed, 6 skipped by design** (US-03 adds: pick Titan, trigger the ability, see the cooldown, choice persists after reload; desktop and mobile). It starts the real server on :8011 |
-| Build | `npm run build` | OK, main chunk 625 KB (190 KB gzip) |
+| E2E (Playwright) | `npx playwright test` | **13 passed, 7 skipped by design** (US-04 adds: grow, choose an upgrade with the keyboard, see it owned, Predator Instinct activates and cools down; US-03 adds: pick Titan, trigger the ability, see the cooldown, choice persists after reload; desktop and mobile). It starts the real server on :8011 |
+| Build | `npm run build` | OK, main chunk 632 KB (192 KB gzip) |
 
 E2E coverage, online: Quick Play join, server-side steering, ticks streaming; Private Arena create, invite link pre-fills the code, friend joins, both see each other on the live leaderboard, leaving removes the serpent for others; wrong code error; server offline disables online buttons while Solo still works. Offline: menu with live arena, mouse steering converges to the aimed heading, keyboard override, boost drains mass, eating grows the snake, stage HUD updates, death screen, spectate, respawn, 6 s of unscripted play, and touch joystick plus BOOST on a Pixel 7 profile.
 
@@ -106,7 +122,7 @@ E2E coverage, online: Quick Play join, server-side steering, ticks streaming; Pr
 | Phase | Work | Status |
 |---|---|---|
 | 2+ | Several server processes with a Redis room directory (capacity beyond one full room per process); client-side prediction of your own head (today input shows after ping + ~100 ms buffer); binary snapshots; faster input parsing | planned |
-| 3 | Evolution upgrade choices, Predator Instinct, mutations, energy storms (classes are done in US-03) | planned |
+| 3 | Rare mutations, energy storms (classes, evolution choices and Predator Instinct are done) | in progress |
 | 4 | Biome gameplay (hazards, portals), Apex creature event, more creature art, mobile tuning | planned |
 | 5 | Accounts, XP and levels, missions, achievements, cosmetics, seasonal leaderboards, friends, match history | planned |
 | 6 | Hosting and domain/TLS, App Store submission (Apple developer account, signing), dashboards for /metrics | needs owner accounts |

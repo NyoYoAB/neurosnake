@@ -47,3 +47,14 @@ export function classOf(id: number): (typeof CLASSES)[number] {
 
 /** signature colour of each class (UI and ability effects) */
 export const CLASS_COLORS = [0xff7a3c, 0xb8a6ff, 0xffc24a, 0x4ad8ff, 0x9cff2e]
+
+/** evolution upgrades offered at each new stage */
+export const UPGRADES = CONFIG.upgrades
+export type UpgradeEffect = 'speed' | 'turn' | 'magnet' | 'drain' | 'cooldown' | 'headon' | 'food'
+
+/** multiplier-ready bonus: count of the upgrade with this effect × its amount */
+export function upgradeBonus(ups: readonly number[], effect: UpgradeEffect): number {
+  let b = 0
+  for (const u of UPGRADES) if (u.effect === effect) b += (ups[u.id] ?? 0) * u.amount
+  return b
+}

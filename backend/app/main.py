@@ -19,7 +19,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from .db import Database
-from .protocol import MAX_MESSAGE_BYTES, PROTOCOL_VERSION, Hello, Input, Leave, Ping, Spawn, View, client_message
+from .protocol import (
+    MAX_MESSAGE_BYTES,
+    PROTOCOL_VERSION,
+    Hello,
+    Input,
+    Leave,
+    PickUpgrade,
+    Ping,
+    Spawn,
+    View,
+    client_message,
+)
 from .room import Outbox, Player, Room
 from .rooms import RoomError, RoomManager
 from .security import IpLimiter, clean_name, new_guest_id, sign_token, valid_room_code, verify_token
@@ -321,6 +332,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         return False
             elif isinstance(msg, Spawn):
                 room.respawn(player, msg.name, msg.skin, msg.cls)
+            elif isinstance(msg, PickUpgrade):
+                if player.input_bucket.allow():
+                    room.pick_upgrade(player, msg.i)
             elif isinstance(msg, View):
                 player.vw, player.vh = msg.vw, msg.vh
             elif isinstance(msg, Ping):

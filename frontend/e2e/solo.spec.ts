@@ -196,3 +196,30 @@ test('classes: pick Titan, unleash the ability, see the cooldown', async ({ page
   await page.reload()
   await expect(page.getByTestId('class-titan')).toHaveAttribute('aria-checked', 'true')
 })
+
+test('evolution choice and Predator Instinct', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'keyboard flow; touch is covered by the buttons being tappable')
+  await page.goto('/')
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  // grow past the Hunter threshold
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => ((window as any).__neurosnake.session.player.mass = 61))
+  const offer = page.getByTestId('evo-offer')
+  await expect(offer).toBeVisible()
+  await expect(offer.locator('.evo-card')).toHaveCount(3)
+  const firstName = await offer.locator('.evo-card b').first().textContent()
+  await page.keyboard.press('Digit1')
+  await expect(offer).toBeHidden()
+  await expect(page.getByTestId('evo-owned')).toContainText(firstName!)
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__neurosnake.session.player.ups.reduce((a: number, b: number) => a + b, 0))) // eslint-disable-line @typescript-eslint/no-explicit-any
+    .toBe(1)
+
+  const instinct = page.getByTestId('instinct-btn')
+  await expect(instinct).toHaveClass(/ready/)
+  await page.keyboard.press('KeyR')
+  await expect(instinct).toHaveClass(/active/)
+  await expect(instinct).not.toHaveClass(/active/, { timeout: 6000 })
+  await expect(instinct).toContainText(/\d+s/)
+})

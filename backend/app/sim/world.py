@@ -12,6 +12,8 @@ from .config import (
     STORM,
     TICK_RATE,
     TITAN,
+    UPGRADE_CHOICES,
+    UPGRADES,
     VENOM,
     VIPER,
     WORLD_RADIUS,
@@ -23,6 +25,7 @@ from .config import (
     radius_for,
     stage_for,
     turn_rate_for,
+    upgrade_bonus,
 )
 from .rng import Rng, wrap_angle
 from .skins import FOOD_COLORS, SKIN_COLORS
@@ -80,6 +83,15 @@ class Snake:
     ability_ticks: int = 0
     ability_input: bool = False
     surge: bool = False
+    #: upgrade counts by upgrade id
+    ups: list[int] = field(default_factory=lambda: [0] * len(UPGRADES))
+    #: upgrade ids currently offered (empty when no choice is pending)
+    offer: list[int] = field(default_factory=list)
+    offers_queued: int = 0
+    #: highest stage reached this life (offers are granted once per stage)
+    peak_stage: int = 1
+    #: index into offer chosen by the controller, -1 for none; consumed every tick
+    pick_input: int = -1
 
 
 @dataclass(slots=True)
@@ -168,6 +180,7 @@ class World:
             mass=mass,
             stage=stage_for(mass),
             shield_ticks=S["spawnShieldTicks"],
+            peak_stage=stage_for(mass),
             cls=max(0, min(4, int(cls))),
             stats=Stats(born_tick=self.tick, max_mass=mass),
             prev_x=px,
@@ -226,6 +239,7 @@ class World:
         alive = [s for s in self.snakes if s.alive]
 
         for s in alive:
+            self._handle_upgrade(s)
             self._trigger_ability(s)
         for s in alive:
             self._move_snake(s)
@@ -244,7 +258,8 @@ class World:
             if cause == "head" and killer is not None:
                 # smaller snake dies, near-equal both die; an active Titan always wins
                 s_t, k_t = is_active(s, TITAN), is_active(killer, TITAN)
-                a, b = s.mass, killer.mass
+                a = s.mass * (1 + upgrade_bonus(s.ups, "headon"))
+                b = killer.mass * (1 + upgrade_bonus(killer.ups, "headon"))
                 s_dies = False if s_t else True if k_t else a <= b * 1.05
                 k_dies = False if k_t else True if s_t else b <= a * 1.05
                 if s_dies:
@@ -273,13 +288,34 @@ class World:
         self.tick += 1
         self._in_step = False
 
+    def _handle_upgrade(self, s: Snake) -> None:
+        pick = s.pick_input
+        s.pick_input = -1
+        if 0 <= pick < len(s.offer):
+            up = s.offer[pick]
+            s.ups[up] += 1
+            s.offer = []
+            self._emit({"type": "upgrade", "id": s.id, "up": up})
+        if not s.offer and s.offers_queued > 0:
+            s.offers_queued -= 1
+            s.offer = self._roll_offer(s)
+
+    def _roll_offer(self, s: Snake) -> list[int]:
+        """Up to UPGRADE_CHOICES distinct upgrades that are not maxed (partial Fisher-Yates)."""
+        pool = [u["id"] for u in UPGRADES if s.ups[u["id"]] < u["max"]]
+        n = min(UPGRADE_CHOICES, len(pool))
+        for i in range(n):
+            j = self.rng.int(i, len(pool) - 1)
+            pool[i], pool[j] = pool[j], pool[i]
+        return pool[:n]
+
     def _trigger_ability(self, s: Snake) -> None:
         if s.ability_cd > 0:
             s.ability_cd -= 1
         if s.ability_input and s.ability_cd == 0 and s.ability_ticks == 0:
             c = class_of(s.cls)
             s.ability_ticks = round(c["duration"] * TICK_RATE)
-            s.ability_cd = round(c["cooldown"] * TICK_RATE)
+            s.ability_cd = round(c["cooldown"] * TICK_RATE * (1 - upgrade_bonus(s.ups, "cooldown")))
             if s.cls == STORM:
                 s.surge = True
             self._emit({"type": "ability", "id": s.id, "cls": s.cls})
@@ -308,13 +344,14 @@ class World:
         head = s.trail[0]
         s.prev_x, s.prev_y = head[0], head[1]
         max_turn = turn_rate_for(s.mass) * DT * (1 + class_of(VIPER)["turnBonus"] if s.cls == VIPER else 1)
+        max_turn *= 1 + upgrade_bonus(s.ups, "turn")
         d = wrap_angle(s.target_angle - s.angle)
         s.angle = wrap_angle(s.angle + max(-max_turn, min(max_turn, d)))
 
         dash = is_active(s, VIPER)
         s.boosting = not dash and s.boost_input and s.mass > S["boostMinMass"]
         speed = S["baseSpeed"] * (class_of(VIPER)["speedMult"] if dash else S["boostMultiplier"] if s.boosting else 1)
-        step = speed * DT
+        step = speed * DT * (1 + upgrade_bonus(s.ups, "speed"))
         s.trail.insert(0, [head[0] + math.cos(s.angle) * step, head[1] + math.sin(s.angle) * step])
         s.trail_len += step
 
@@ -322,6 +359,7 @@ class World:
             drain = (S["boostDrainBase"] + s.mass * S["boostDrainPerMass"]) * DT
             if s.cls == TITAN:
                 drain *= class_of(TITAN)["boostDrainMult"]
+            drain *= 1 - upgrade_bonus(s.ups, "drain")
             s.mass = max(S["boostMinMass"] * 0.9, s.mass - drain)
             s.drop_acc += drain * F["boostDropRatio"]
             if s.drop_acc >= 1:
@@ -386,7 +424,8 @@ class World:
     def _eat(self, s: Snake) -> None:
         hx, hy = s.trail[0]
         r = radius_for(s.mass)
-        reach = r + magnet_for(r) * (class_of(STORM)["magnetMult"] if s.cls == STORM else 1)
+        storm_mult = class_of(STORM)["magnetMult"] if s.cls == STORM else 1
+        reach = r + magnet_for(r) * storm_mult * (1 + upgrade_bonus(s.ups, "magnet"))
         if s.surge:
             reach = max(reach, class_of(STORM)["surgeRadius"])
             s.surge = False
@@ -396,14 +435,18 @@ class World:
             lim = reach + f.r
             if dx * dx + dy * dy < lim * lim:
                 eaten.append(f)
+        worth = 1 + upgrade_bonus(s.ups, "food")
         for f in eaten:
             self.remove_food(f)
-            s.mass += f.value
+            s.mass += f.value * worth
             s.stats.food_eaten += f.value
             self._emit({"type": "eat", "id": s.id, "x": f.x, "y": f.y, "value": f.value, "color": f.color, "foodId": f.id})
         if s.mass > s.stats.max_mass:
             s.stats.max_mass = s.mass
         st = stage_for(s.mass)
+        if st > s.peak_stage:
+            s.offers_queued += st - s.peak_stage
+            s.peak_stage = st
         if st > s.stage:
             self._emit({"type": "evolve", "id": s.id, "stage": st})
         s.stage = st
