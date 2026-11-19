@@ -29,9 +29,11 @@ def guest(client: TestClient, name: str = "Tester") -> str:
 
 def recv_until(ws, pred, limit: int = 200):
     for _ in range(limit):
-        msg = json.loads(ws.receive_text())
-        if pred(msg):
-            return msg
+        data = json.loads(ws.receive_text())
+        # a client that falls behind receives several messages coalesced into one JSON array
+        for msg in data if isinstance(data, list) else [data]:
+            if pred(msg):
+                return msg
     raise AssertionError("expected message never arrived")
 
 
@@ -244,4 +246,24 @@ def test_storms_mutations_and_ability_events_reach_the_client(client):
         ws.send_text(json.dumps({"t": "in", "a": 0.0, "m": True}))
         used = recv_until(ws, lambda m: m.get("t") == "s" and m.get("mu", [0])[2] == 1)
         assert used["mu"][0] == -1
+        ws.send_text(json.dumps({"t": "leave"}))
+
+
+def test_portal_jump_resends_the_whole_body(client):
+    from app.sim.terrain import TERRAIN
+
+    tok = guest(client, "Gate")
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"t": "hello", "token": tok, "name": "Gate", "cls": 2, "mode": "quick"}))
+        me = json.loads(ws.receive_text())["you"]
+        recv_until(ws, lambda m: m.get("t") == "s")
+        room = next(iter(client.app.state.ns.rooms.rooms.values()))
+        snake = next(p.snake for p in room.players.values() if p.name == "Gate")
+        gate = TERRAIN.portals[0]
+        ws.send_text(json.dumps({"t": "in", "a": 0.0}))
+        snake.angle = snake.target_angle = 0.0
+        snake.trail = [[gate.x - gate.r - 5 - i * 11, gate.y] for i in range(12)]  # atomic swap
+        warped = recv_until(ws, lambda m: m.get("t") == "s" and any(e["type"] == "warp" and e["id"] == me for e in m.get("ev", [])))
+        # the same snapshot introduces the snake again with its re-laid body
+        assert any(n["id"] == me for n in warped.get("nw", []))
         ws.send_text(json.dumps({"t": "leave"}))

@@ -407,7 +407,7 @@ class Room:
             flags = (1 if s.boosting else 0) | (2 if s.shield_ticks > 0 else 0) | (4 if s.ability_ticks > 0 else 0)
             if s.mut_ticks > 0:
                 flags |= 8 if s.mut_active == 0 else 16 if s.mut_active == 1 else 0
-            if s.id in p.known_snakes:
+            if s.id in p.known_snakes and s.warp_tick != w.tick - 1:
                 sn.append([s.id, _r1(hx), _r1(hy), round(s.angle, 3), round(s.mass, 1), flags])
             else:
                 flat: list[float] = []
@@ -452,7 +452,7 @@ class Room:
             et = e["type"]
             if et == "death":
                 ev.append(_round_event(e))
-            elif et in ("eat", "evolve", "ability", "upgrade", "mutation", "mutate") and e["id"] in visible:
+            elif et in ("eat", "evolve", "ability", "upgrade", "mutation", "mutate", "warp") and e["id"] in visible:
                 ev.append(_round_event(e))
 
         msg: dict[str, Any] = {"t": "s", "k": w.tick, "sn": sn}

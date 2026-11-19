@@ -3,6 +3,7 @@
 import math
 
 from app.sim.config import DT, PHANTOM, STORM, TICK_RATE, TITAN, VENOM, VIPER, S, class_of, length_for
+from app.sim.terrain import NO_TERRAIN
 from app.sim.world import Snake, World, is_active
 
 
@@ -28,7 +29,7 @@ def body_crash(w: World, small_cls: int) -> Snake:
 
 
 def test_activation_duration_and_cooldown():
-    w = World(3, food_target=0)
+    w = World(3, food_target=0, terrain=NO_TERRAIN)
     s = w.spawn_snake("v", 0, False, 50, VIPER)
     place(s, 0, 0, 0)
     s.ability_input = True
@@ -44,7 +45,7 @@ def test_activation_duration_and_cooldown():
 
 
 def test_viper_dash():
-    w = World(3, food_target=0)
+    w = World(3, food_target=0, terrain=NO_TERRAIN)
     s = w.spawn_snake("v", 0, False, 100, VIPER)
     place(s, 0, 0, 0)
     s.ability_input = s.boost_input = True
@@ -55,13 +56,13 @@ def test_viper_dash():
 
 
 def test_phantom_phases_through_bodies():
-    w = World(3, food_target=0)
+    w = World(3, food_target=0, terrain=NO_TERRAIN)
     small = body_crash(w, PHANTOM)
     small.ability_input = True
     for _ in range(10):
         w.step()
     assert small.alive
-    w2 = World(3, food_target=0)
+    w2 = World(3, food_target=0, terrain=NO_TERRAIN)
     small2 = body_crash(w2, PHANTOM)
     for _ in range(10):
         w2.step()
@@ -69,13 +70,13 @@ def test_phantom_phases_through_bodies():
 
 
 def test_titan_bulwark():
-    w = World(3, food_target=0)
+    w = World(3, food_target=0, terrain=NO_TERRAIN)
     small = body_crash(w, TITAN)
     small.ability_input = True
     for _ in range(10):
         w.step()
     assert small.alive
-    w2 = World(3, food_target=0)
+    w2 = World(3, food_target=0, terrain=NO_TERRAIN)
     giant = w2.spawn_snake("giant", 0, False, 500, VIPER)
     titan = w2.spawn_snake("titan", 1, False, 40, TITAN)
     place(giant, 0, 0, 0)
@@ -86,7 +87,7 @@ def test_titan_bulwark():
 
 
 def test_storm_surge():
-    w = World(3, food_target=0)
+    w = World(3, food_target=0, terrain=NO_TERRAIN)
     s = w.spawn_snake("s", 0, False, 30, STORM)
     place(s, 0, 0, 0)
     near = [w.spawn_food(math.cos(i) * 220, math.sin(i) * 220, 2).id for i in range(12)]
@@ -99,7 +100,7 @@ def test_storm_surge():
 
 
 def test_venom_corrode_and_richer_kills():
-    w = World(3, food_target=0)
+    w = World(3, food_target=0, terrain=NO_TERRAIN)
     v = w.spawn_snake("v", 0, False, 50, VENOM)
     prey = w.spawn_snake("p", 1, False, 300, VIPER)
     place(v, 0, 0, 0)
@@ -110,7 +111,7 @@ def test_venom_corrode_and_richer_kills():
     assert prey.mass < 300 and v.mass > 50
 
     def remains(killer_cls: int) -> int:
-        w = World(4, food_target=0)
+        w = World(4, food_target=0, terrain=NO_TERRAIN)
         killer = w.spawn_snake("k", 0, False, 400, killer_cls)
         place(killer, 0, 0, 0)
         victim = w.spawn_snake("x", 1, False, 200, TITAN)

@@ -51,13 +51,29 @@ def make_brain(rng: Rng, skill: float | None = None) -> BotBrain:
     )
 
 
-def _danger_along(world: World, me: Snake, angle: float, reach: float, r: float) -> float:
+def _near_hazards(world: World, x: float, y: float, rng_: float) -> list[tuple[float, float, float, float]]:
+    """Terrain hazards near a point as (x, y, effective radius, fear weight)."""
+    t = world.terrain
+    out: list[tuple[float, float, float, float]] = []
+    for items, margin, w in ((t.pillars, 30, 2), (t.lava, 0, 1.2), (t.whirlpools, 0, 0.5)):
+        for d in items:
+            if math.hypot(d.x - x, d.y - y) < d.r + rng_:
+                out.append((d.x, d.y, d.r + margin, w))
+    return out
+
+
+def _danger_along(world: World, me: Snake, angle: float, reach: float, r: float, hz: list[tuple[float, float, float, float]]) -> float:
     hx, hy = me.trail[0]
     danger = 0.0
     ca, sa = math.cos(angle), math.sin(angle)
     for frac in (0.35, 0.7, 1.0):
         px = hx + ca * reach * frac
         py = hy + sa * reach * frac
+        for zx, zy, zr, zw in hz:
+            lim = zr + r
+            dd = math.hypot(zx - px, zy - py)
+            if dd < lim:
+                danger += ((lim - dd) / lim) * (zw / frac)
         wall_gap = R - math.hypot(px, py)
         if wall_gap < r * 2 + 30:
             danger += (r * 2 + 30 - wall_gap) / 10 / frac
@@ -127,19 +143,20 @@ def bot_think(world: World, me: Snake, brain: BotBrain) -> None:
     brain.goal_angle = goal
 
     reach = 70 + r * 3.2 + (60 if me.boosting else 0)
+    hz = _near_hazards(world, hx, hy, reach + r + 40)
     best_angle = me.angle
     best_score = -math.inf
     current_danger = 0.0
     for off in FAN:
         a = wrap_angle(me.angle + off)
-        danger = _danger_along(world, me, a, reach, r)
+        danger = _danger_along(world, me, a, reach, r, hz)
         if off == 0:
             current_danger = danger
         score = math.cos(wrap_angle(a - goal)) * 1.2 - danger * brain.caution - abs(off) * 0.08
         if score > best_score:
             best_score = score
             best_angle = a
-    direct = _danger_along(world, me, goal, reach, r)
+    direct = _danger_along(world, me, goal, reach, r, hz)
     if direct * brain.caution < 0.05 and 1.2 > best_score:
         best_angle = goal
 

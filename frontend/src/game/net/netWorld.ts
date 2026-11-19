@@ -1,6 +1,6 @@
 import { CONFIG, UPGRADES, lengthFor, stageFor } from '../sim/config'
 import { IdGrid } from '../sim/spatial'
-import type { Food, GameEvent, Snake, Storm } from '../sim/world'
+import type { DeathCause, Food, GameEvent, Snake, Storm } from '../sim/world'
 
 /** Snapshot sent by the server every tick (see backend/app/room.py). */
 export interface Snapshot {
@@ -53,7 +53,7 @@ export interface NewSnake {
 export interface DeadInfo {
   id: number
   killer: string | null
-  cause: 'body' | 'head' | 'wall' | 'left'
+  cause: DeathCause
   maxMass: number
   finalMass: number
   kills: number
@@ -236,6 +236,8 @@ export class NetWorld {
       mutActive: n.f & 8 ? 0 : n.f & 16 ? 1 : -1,
       mutTicks: n.f & 24 ? 1 : 0,
       mutInput: false,
+      portalCd: 0,
+      warpTick: -1,
       dropAcc: 0,
       stats: { bornTick: tick, maxMass: existing?.stats.maxMass ?? n.m, foodEaten: 0, bestRank: 999 },
     }

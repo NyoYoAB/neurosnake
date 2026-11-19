@@ -159,6 +159,13 @@ export class Audio {
     } else this.tone(330, 0.35, 'sine', 0.07, 1320)
   }
 
+  /** portal jump */
+  warp(): void {
+    if (!this.ctx) return
+    this.tone(220, 0.45, 'sine', 0.08, 1760)
+    this.tone(1760, 0.45, 'sine', 0.05, 220, 0.12)
+  }
+
   /** a storm is forming */
   storm(): void {
     if (!this.ctx) return

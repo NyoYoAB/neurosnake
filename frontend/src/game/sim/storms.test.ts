@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { CONFIG, DT, ENERGY_BURST, MUTATIONS, PHASE_DASH, REINFORCED, STORMS, TITAN, lengthFor } from './config'
 import { FOOD_CRYSTAL, FOOD_FRAGMENT, World, phased, type Snake } from './world'
+import { NO_TERRAIN } from './terrain'
 
 function emptyWorld(): World {
   const w = new World(9, 0)
+  w.terrain = NO_TERRAIN
   w.nextStormTick = Infinity
   return w
 }

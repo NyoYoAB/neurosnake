@@ -3,6 +3,7 @@
 import math
 
 from app.sim.config import DT, STAGES, UPGRADE_CHOICES, UPGRADES, S, length_for
+from app.sim.terrain import NO_TERRAIN
 from app.sim.world import Snake, World
 
 
@@ -33,7 +34,7 @@ def evolve(w: World, s: Snake, to: float = HUNTER) -> None:
 
 
 def fresh(mass: float | None = None, cls: int = 0) -> tuple[World, Snake]:
-    w = World(5, food_target=0)
+    w = World(5, food_target=0, terrain=NO_TERRAIN)
     s = w.spawn_snake("a", 0, False, mass, cls)
     place(s, 0, 0, 0)
     return w, s
@@ -87,7 +88,7 @@ def test_maxed_upgrades_never_offered():
 
 
 def test_effects():
-    w = World(5, food_target=0)
+    w = World(5, food_target=0, terrain=NO_TERRAIN)
     a = w.spawn_snake("a", 0, False, 50, 2)
     b = w.spawn_snake("b", 1, False, 50, 2)
     place(a, 0, 0, 0)
@@ -99,7 +100,7 @@ def test_effects():
     assert math.isclose(a.trail[0][0], base * 1.16, rel_tol=1e-9)
 
     def head_on(scales: int) -> tuple[bool, bool]:
-        w = World(5, food_target=0)
+        w = World(5, food_target=0, terrain=NO_TERRAIN)
         big = w.spawn_snake("big", 0, False, 108, 2)
         small = w.spawn_snake("small", 1, False, 100, 2)
         place(big, 0, 0, 0)

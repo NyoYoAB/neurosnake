@@ -260,5 +260,52 @@
         "ratio": 0.12
       }
     ]
+  },
+  "terrain": {
+    "seed": 20261119,
+    "coreRadius": 0.28,
+    "minGap": 70,
+    "pillars": {
+      "count": 22,
+      "radius": [
+        38,
+        78
+      ],
+      "maxFrac": 0.9
+    },
+    "lava": {
+      "count": 9,
+      "radius": [
+        110,
+        180
+      ],
+      "burnPerSec": 0.1,
+      "lethalMass": 14,
+      "maxFrac": 0.9
+    },
+    "thorns": {
+      "count": 12,
+      "radius": [
+        110,
+        190
+      ],
+      "slow": 0.7,
+      "maxFrac": 0.9
+    },
+    "whirlpools": {
+      "count": 7,
+      "radius": [
+        160,
+        250
+      ],
+      "swirl": 1.5,
+      "maxFrac": 0.78
+    },
+    "portals": {
+      "radius": 46,
+      "inner": 0.15,
+      "outer": 0.8,
+      "cooldown": 3
+    }
   }
 }

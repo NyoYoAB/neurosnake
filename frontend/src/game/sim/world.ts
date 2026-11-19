@@ -1,5 +1,6 @@
 import { CONFIG, DT, ENERGY_BURST, MUTATIONS, PHANTOM, PHASE_DASH, REINFORCED, STORM, STORMS, TITAN, UPGRADES, VENOM, VIPER, classOf, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor, upgradeBonus } from './config'
 import { Rng, wrapAngle } from './rng'
+import { TERRAIN, inside, type Disc, type Terrain } from './terrain'
 import { IdGrid, SpatialHash } from './spatial'
 import { SKINS } from './skins'
 
@@ -91,11 +92,16 @@ export interface Snake {
   mutTicks: number
   /** set by the controller: use the held mutation; consumed every tick */
   mutInput: boolean
+  /** ticks before a portal can be used again */
+  portalCd: number
+  /** tick of the last portal jump (-1 never); the server re-sends the whole body then */
+  warpTick: number
   dropAcc: number
   stats: SnakeStats
 }
 
-export type DeathCause = 'body' | 'head' | 'wall' | 'left'
+export type DeathCause = 'body' | 'head' | 'wall' | 'left' | 'pillar' | 'lava'
+type HitCause = Exclude<DeathCause, 'left'>
 
 export type GameEvent =
   | {
@@ -117,10 +123,14 @@ export type GameEvent =
   | { type: 'ability'; id: number; cls: number }
   | { type: 'upgrade'; id: number; up: number }
   | { type: 'mutation'; id: number; kind: number }
+  | { type: 'warp'; id: number; x0: number; y0: number; x1: number; y1: number }
   | { type: 'mutate'; id: number; kind: number; x: number; y: number }
 
 const S = CONFIG.snake
 const F = CONFIG.food
+const TC = CONFIG.terrain
+
+
 const R = CONFIG.worldRadius
 
 interface BodyRef {
@@ -144,6 +154,8 @@ export class World {
   private refPool: BodyRef[] = []
   private nextId = 1
   storms: Storm[] = []
+  /** biome hazards (a flat arena in some unit tests) */
+  terrain: Terrain = TERRAIN
   /** tick at which the next storm forms */
   nextStormTick: number
   private fragments = 0
@@ -166,6 +178,13 @@ export class World {
       const d = Math.sqrt(this.rng.next()) * (R - 40)
       x = Math.cos(a) * d
       y = Math.sin(a) * d
+    }
+    const pillar = inside(this.terrain.pillars, x, y, 4)
+    if (pillar) {
+      const dx = x - pillar.x, dy = y - pillar.y
+      const d = Math.hypot(dx, dy) || 1
+      x = pillar.x + ((dx || 1) / d) * (pillar.r + 8)
+      y = pillar.y + (dy / d) * (pillar.r + 8)
     }
     const v = value ?? (this.rng.next() < 0.08 ? 3 : this.rng.next() < 0.3 ? 2 : 1)
     const f: Food = {
@@ -236,6 +255,8 @@ export class World {
       mutActive: -1,
       mutTicks: 0,
       mutInput: false,
+      portalCd: 0,
+      warpTick: -1,
       dropAcc: 0,
       stats: { bornTick: this.tick, maxMass: mass, foodEaten: 0, bestRank: 999 },
     }
@@ -258,7 +279,7 @@ export class World {
       const a = this.rng.range(0, Math.PI * 2)
       const d = Math.sqrt(this.rng.next()) * R * 0.78
       const p = { x: Math.cos(a) * d, y: Math.sin(a) * d }
-      let score = 0
+      let score = this.hazardNear(p.x, p.y, 160) ? 1e6 : 0
       for (const s of this.snakes) {
         if (!s.alive) continue
         for (let j = 0; j < s.trail.length; j += 4) {
@@ -274,6 +295,12 @@ export class World {
       if (score === 0) break
     }
     return best
+  }
+
+  /** near a hazard that a newborn serpent must not appear in */
+  private hazardNear(x: number, y: number, margin: number): boolean {
+    const t = this.terrain
+    return !!(inside(t.pillars, x, y, margin) || inside(t.lava, x, y, margin) || inside(t.whirlpools, x, y, margin) || inside(t.portals, x, y, margin))
   }
 
   getSnake(id: number): Snake | undefined {
@@ -300,7 +327,7 @@ export class World {
     this.siphon(alive)
     this.rebuildBodyHash(alive)
 
-    const deaths = new Map<Snake, { killer: Snake | null; cause: 'body' | 'head' | 'wall' }>()
+    const deaths = new Map<Snake, { killer: Snake | null; cause: HitCause }>()
     for (const s of alive) {
       if (s.shieldTicks > 0) {
         s.shieldTicks--
@@ -317,7 +344,7 @@ export class World {
           const kDies = kT ? false : sT ? true : b <= a * 1.05
           if (sDies) deaths.set(s, hit)
           if (kDies && k.shieldTicks <= 0 && !deaths.has(k)) deaths.set(k, { killer: s, cause: 'head' })
-        } else if (hit.cause === 'wall' || !bodyProof(s)) {
+        } else if (hit.cause !== 'body' || !bodyProof(s)) {
           deaths.set(s, hit)
         }
       }
@@ -533,12 +560,15 @@ export class World {
     const maxTurn = turnRateFor(s.mass) * DT * (s.cls === VIPER ? 1 + classOf(VIPER).turnBonus! : 1) * (1 + upgradeBonus(s.ups, 'turn'))
     const d = wrapAngle(s.targetAngle - s.angle)
     s.angle = wrapAngle(s.angle + Math.max(-maxTurn, Math.min(maxTurn, d)))
+    const wp = inside(this.terrain.whirlpools, head.x, head.y)
+    if (wp) s.angle = wrapAngle(s.angle + TC.whirlpools.swirl * DT * (1 - Math.hypot(head.x - wp.x, head.y - wp.y) / wp.r))
 
     const dash = isActive(s, VIPER)
     s.boosting = !dash && s.boostInput && s.mass > S.boostMinMass
     const speed = S.baseSpeed * (dash ? classOf(VIPER).speedMult! : s.boosting ? S.boostMultiplier : 1)
     const dashMut = s.mutActive === PHASE_DASH && s.mutTicks > 0 ? MUTATIONS.kinds[PHASE_DASH].speedMult : 1
-    const step = speed * DT * (1 + upgradeBonus(s.ups, 'speed')) * dashMut
+    const thorn = inside(this.terrain.thorns, head.x, head.y) ? TC.thorns.slow : 1
+    const step = speed * DT * (1 + upgradeBonus(s.ups, 'speed')) * dashMut * thorn
     const nx = head.x + Math.cos(s.angle) * step
     const ny = head.y + Math.sin(s.angle) * step
     s.trail.unshift({ x: nx, y: ny })
@@ -562,6 +592,31 @@ export class World {
       }
     }
     this.trimTrail(s)
+    if (s.shieldTicks <= 0 && inside(this.terrain.lava, nx, ny)) s.mass -= s.mass * TC.lava.burnPerSec * DT
+    if (s.portalCd > 0) s.portalCd--
+    else {
+      const gate = inside(this.terrain.portals, nx, ny)
+      if (gate) this.warp(s, this.terrain.portals[gate.to])
+    }
+  }
+
+  /** Portal jump: the serpent re-emerges from the linked gate, body laid out behind it. */
+  private warp(s: Snake, exit: Disc): void {
+    const h = s.trail[0]
+    const x0 = h.x, y0 = h.y
+    const out = exit.r + radiusFor(s.mass) + 12
+    const hx = exit.x + Math.cos(s.angle) * out
+    const hy = exit.y + Math.sin(s.angle) * out
+    const step = S.baseSpeed * DT
+    const n = Math.max(2, Math.ceil(s.trailLen / step) + 1)
+    s.trail = []
+    for (let i = 0; i < n; i++) s.trail.push({ x: hx - Math.cos(s.angle) * step * i, y: hy - Math.sin(s.angle) * step * i })
+    s.trailLen = (n - 1) * step
+    s.prevX = hx
+    s.prevY = hy
+    s.portalCd = Math.round(TC.portals.cooldown * CONFIG.tickRate)
+    s.warpTick = this.tick
+    this.emit({ type: 'warp', id: s.id, x0, y0, x1: hx, y1: hy })
   }
 
   private trimTrail(s: Snake): void {
@@ -596,12 +651,14 @@ export class World {
     }
   }
 
-  private checkCollision(s: Snake): { killer: Snake | null; cause: 'body' | 'head' | 'wall' } | null {
+  private checkCollision(s: Snake): { killer: Snake | null; cause: HitCause } | null {
     const h = s.trail[0]
     const r = radiusFor(s.mass)
     if (Math.hypot(h.x, h.y) + r * 0.5 > R) return { killer: null, cause: 'wall' }
+    if (inside(this.terrain.pillars, h.x, h.y, r * 0.5)) return { killer: null, cause: 'pillar' }
+    if (s.mass <= TC.lava.lethalMass && inside(this.terrain.lava, h.x, h.y)) return { killer: null, cause: 'lava' }
     if (phased(s)) return null // phased: passes through bodies
-    let result: { killer: Snake | null; cause: 'body' | 'head' | 'wall' } | null = null
+    let result: { killer: Snake | null; cause: HitCause } | null = null
     let bestD = Infinity
     this.bodyHash.query(h.x, h.y, r + S.radiusMax, (ref) => {
       if (ref.snake === s) return
