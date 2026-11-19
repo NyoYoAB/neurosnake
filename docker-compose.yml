@@ -1,0 +1,37 @@
+# Production-like stack: game server + PostgreSQL.
+#   cp .env.example .env   # then set NS_SECRET and POSTGRES_PASSWORD
+#   docker compose up --build
+services:
+  game:
+    build: .
+    ports:
+      - "${NS_PORT:-8000}:8000"
+    environment:
+      NS_SECRET: ${NS_SECRET:?set NS_SECRET in .env}
+      NS_DATABASE_URL: postgresql+asyncpg://neurosnake:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/neurosnake
+      NS_ALLOWED_ORIGINS: ${NS_ALLOWED_ORIGINS:-http://localhost:8000}
+      NS_TRUST_PROXY: ${NS_TRUST_PROXY:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: neurosnake
+      POSTGRES_DB: neurosnake
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U neurosnake"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

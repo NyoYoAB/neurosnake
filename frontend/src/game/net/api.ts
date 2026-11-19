@@ -1,0 +1,108 @@
+/**
+ * HTTP side of the game server. The base URL is the page origin (the dev server proxies /api and /ws),
+ * or VITE_SERVER_URL when the client is packaged separately (iOS app, static hosting).
+ */
+const RAW_BASE = (import.meta.env.VITE_SERVER_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+
+export function httpBase(): string {
+  return RAW_BASE || location.origin
+}
+
+export function wsUrl(): string {
+  return httpBase().replace(/^http/, 'ws') + '/ws'
+}
+
+const TOKEN_KEY = 'ns.token'
+
+async function call<T>(path: string, init: RequestInit = {}, timeoutMs = 6000): Promise<T> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), timeoutMs)
+  try {
+    const res = await fetch(httpBase() + path, { ...init, signal: ctl.signal })
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`
+      try {
+        const body = (await res.json()) as { detail?: unknown }
+        if (typeof body.detail === 'string') detail = body.detail
+      } catch {
+        // non-JSON error body
+      }
+      throw new ApiError(res.status, detail)
+    }
+    return (await res.json()) as T
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export interface Health {
+  ok: boolean
+  version: string
+  protocol: number
+  rooms: number
+  players: number
+}
+
+export function health(): Promise<Health> {
+  return call<Health>('/api/health', {}, 3000)
+}
+
+/** Anonymous guest identity (no personal data); refreshed when a stored token is still valid. */
+export async function guestToken(name: string): Promise<string> {
+  const stored = localStorage.getItem(TOKEN_KEY)
+  const r = await call<{ token: string; guestId: string }>('/api/guest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, token: stored }),
+  })
+  localStorage.setItem(TOKEN_KEY, r.token)
+  return r.token
+}
+
+export function storedToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export async function createArena(name: string): Promise<{ code: string; maxPlayers: number }> {
+  const token = await guestToken(name)
+  return call('/api/rooms', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+}
+
+export function arenaInfo(code: string): Promise<{ code: string; players: number; maxPlayers: number }> {
+  return call(`/api/rooms/${encodeURIComponent(code)}`)
+}
+
+export interface TopEntry {
+  name: string
+  mass: number
+  kills: number
+}
+
+export function topScores(period: 'day' | 'week' | 'all'): Promise<{ period: string; entries: TopEntry[] }> {
+  return call(`/api/leaderboard?period=${period}`)
+}
+
+export interface Profile {
+  name: string | null
+  games: number
+  totalKills: number
+  bestMass: number
+  recent: { mode: string; maxMass: number; kills: number; seconds: number; bestRank: number; at: string | null }[]
+}
+
+export async function myProfile(): Promise<Profile | null> {
+  const token = storedToken()
+  if (!token) return null
+  return call('/api/me', { headers: { Authorization: `Bearer ${token}` } })
+}
+
+export const ARENA_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/

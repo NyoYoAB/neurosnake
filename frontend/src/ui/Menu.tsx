@@ -1,19 +1,50 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { ARENA_CODE, topScores, type TopEntry } from '../game/net/api'
 import { SKINS } from '../game/sim/skins'
 import { SkinPreview } from './SkinPreview'
 import { cleanName, type LocalProfile } from './prefs'
 
+export interface ServerState {
+  /** null while checking */
+  online: boolean | null
+  players: number
+}
+
 interface Props {
   profile: LocalProfile
   best: number
-  onPlay: (p: LocalProfile) => void
+  server: ServerState
+  initialCode: string
+  busy: boolean
+  error: string | null
+  onSolo: (p: LocalProfile) => void
+  onQuick: (p: LocalProfile) => void
+  onCreate: (p: LocalProfile) => void
+  onJoin: (p: LocalProfile, code: string) => void
   onSettings: () => void
 }
 
-export function Menu({ profile, best, onPlay, onSettings }: Props) {
+export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings }: Props) {
   const [name, setName] = useState(profile.name)
   const [skin, setSkin] = useState(profile.skin)
-  const play = () => onPlay({ name: cleanName(name), skin })
+  const [code, setCode] = useState(initialCode)
+  const [top, setTop] = useState<TopEntry[] | null>(null)
+  const p = (): LocalProfile => ({ name: cleanName(name), skin })
+  const online = server.online === true
+  const codeOk = ARENA_CODE.test(code)
+
+  useEffect(() => {
+    if (!online) return
+    let alive = true
+    topScores('week')
+      .then((r) => alive && setTop(r.entries.slice(0, 5)))
+      .catch(() => alive && setTop(null))
+    return () => {
+      alive = false
+    }
+  }, [online])
+
+  const primary = () => (online ? onQuick(p()) : onSolo(p()))
 
   return (
     <div className="menu" data-testid="menu">
@@ -33,20 +64,56 @@ export function Menu({ profile, best, onPlay, onSettings }: Props) {
             value={name}
             autoFocus
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && play()}
+            onKeyDown={(e) => e.key === 'Enter' && !busy && primary()}
             aria-label="Player name"
           />
-          <button className="btn-play" data-testid="play-solo" onClick={play}>
+          <button className="btn-play" data-testid="play-quick" onClick={() => onQuick(p())} disabled={!online || busy}>
+            Quick Play
+            <small>
+              {server.online === null
+                ? 'Checking the server…'
+                : online
+                  ? `Online arena · ${server.players} player${server.players === 1 ? '' : 's'} connected`
+                  : 'Server offline: online play unavailable'}
+            </small>
+          </button>
+          <button className="btn-play secondary" data-testid="play-solo" onClick={() => onSolo(p())} disabled={busy}>
             Solo Survival
             <small>Offline arena vs. 20 algorithmic rivals</small>
           </button>
+
+          <div className="arena-box">
+            <div className="arena-title">Private Arena</div>
+            <div className="row">
+              <button className="btn" data-testid="create-arena" onClick={() => onCreate(p())} disabled={!online || busy}>
+                Create
+              </button>
+              <input
+                className="field code"
+                data-testid="arena-code"
+                placeholder="CODE"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                onKeyDown={(e) => e.key === 'Enter' && codeOk && online && onJoin(p(), code)}
+                aria-label="Arena code"
+              />
+              <button className="btn" data-testid="join-arena" onClick={() => onJoin(p(), code)} disabled={!online || !codeOk || busy}>
+                Join
+              </button>
+            </div>
+          </div>
+          {error && (
+            <div className="menu-error" role="alert" data-testid="menu-error">
+              {error}
+            </div>
+          )}
+
           <div className="stats-mini">
             <div>
               <b data-testid="best-mass">{best.toLocaleString()}</b>Personal best mass
             </div>
-          </div>
-          <div className="row" style={{ marginTop: 16 }}>
-            <button className="btn" onClick={onSettings} data-testid="open-settings">
+            <button className="btn" onClick={onSettings} data-testid="open-settings" style={{ marginLeft: 'auto' }}>
               Settings
             </button>
           </div>
@@ -75,6 +142,19 @@ export function Menu({ profile, best, onPlay, onSettings }: Props) {
               </button>
             ))}
           </div>
+          {top && top.length > 0 && (
+            <div className="top-week" data-testid="top-week">
+              <h2 style={{ marginTop: 18 }}>This week's apex</h2>
+              <ol>
+                {top.map((t, i) => (
+                  <li key={i}>
+                    <span className="nm">{t.name}</span>
+                    <span className="ms">{t.mass.toLocaleString()}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
         </section>
 
         <section className="howto">
@@ -95,8 +175,8 @@ export function Menu({ profile, best, onPlay, onSettings }: Props) {
         </section>
 
         <footer className="menu-footer">
-          <span>No accounts needed for Solo. All bots are deterministic algorithms.</span>
-          <span>v0.1</span>
+          <span>Online matches run on an authoritative server. Bots are deterministic algorithms, never AI models.</span>
+          <span>v0.2</span>
         </footer>
       </div>
     </div>

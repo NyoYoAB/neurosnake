@@ -1,0 +1,131 @@
+"""Persistence: guest profiles and match results (SQLite locally, PostgreSQL in production)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+from typing import Any
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func, select
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+log = logging.getLogger("neurosnake.db")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+class Guest(Base):
+    __tablename__ = "guests"
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(16), default="Serpent")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    games: Mapped[int] = mapped_column(Integer, default=0)
+    total_kills: Mapped[int] = mapped_column(Integer, default=0)
+    best_mass: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Match(Base):
+    __tablename__ = "matches"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    guest_id: Mapped[str] = mapped_column(String(16), ForeignKey("guests.id"), index=True)
+    name: Mapped[str] = mapped_column(String(16))
+    mode: Mapped[str] = mapped_column(String(8))
+    max_mass: Mapped[int] = mapped_column(Integer, index=True)
+    final_mass: Mapped[int] = mapped_column(Integer)
+    kills: Mapped[int] = mapped_column(Integer)
+    seconds: Mapped[int] = mapped_column(Integer)
+    best_rank: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+
+
+class Database:
+    def __init__(self, url: str) -> None:
+        self.engine: AsyncEngine = create_async_engine(url, pool_pre_ping=True)
+        self.session = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    async def init(self) -> None:
+        async with self.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+    async def close(self) -> None:
+        await self.engine.dispose()
+
+    async def ensure_guest(self, guest_id: str, name: str = "Serpent") -> None:
+        async with self.session() as s:
+            if await s.get(Guest, guest_id) is None:
+                s.add(Guest(id=guest_id, name=name))
+                await s.commit()
+
+    async def record_match(self, guest_id: str, name: str, mode: str, r: dict[str, Any]) -> None:
+        async with self.session() as s:
+            g = await s.get(Guest, guest_id)
+            if g is None:
+                g = Guest(id=guest_id, name=name)
+                s.add(g)
+            g.name = name
+            g.games = (g.games or 0) + 1
+            g.total_kills = (g.total_kills or 0) + int(r["kills"])
+            g.best_mass = max(g.best_mass or 0, int(r["max_mass"]))
+            s.add(
+                Match(
+                    guest_id=guest_id,
+                    name=name,
+                    mode=mode,
+                    max_mass=int(r["max_mass"]),
+                    final_mass=int(r["final_mass"]),
+                    kills=int(r["kills"]),
+                    seconds=int(r["seconds"]),
+                    best_rank=int(r["best_rank"]),
+                )
+            )
+            await s.commit()
+
+    async def profile(self, guest_id: str) -> dict[str, Any] | None:
+        async with self.session() as s:
+            g = await s.get(Guest, guest_id)
+            if g is None:
+                return None
+            rows = (
+                await s.execute(
+                    select(Match).where(Match.guest_id == guest_id).order_by(Match.created_at.desc(), Match.id.desc()).limit(10)
+                )
+            ).scalars()
+            return {
+                "name": g.name,
+                "games": g.games,
+                "totalKills": g.total_kills,
+                "bestMass": g.best_mass,
+                "recent": [
+                    {
+                        "mode": m.mode,
+                        "maxMass": m.max_mass,
+                        "kills": m.kills,
+                        "seconds": m.seconds,
+                        "bestRank": m.best_rank,
+                        "at": m.created_at.isoformat() if m.created_at else None,
+                    }
+                    for m in rows
+                ],
+            }
+
+    async def leaderboard(self, days: int | None, limit: int = 20) -> list[dict[str, Any]]:
+        """Best run per guest, optionally within the last ``days`` days."""
+        async with self.session() as s:
+            best = func.max(Match.max_mass).label("best")
+            q = select(Match.guest_id, best, func.max(Match.kills).label("kills")).where(Match.mode == "quick")
+            if days is not None:
+                q = q.where(Match.created_at >= _now() - dt.timedelta(days=days))
+            q = q.group_by(Match.guest_id).order_by(best.desc()).limit(limit)
+            rows = (await s.execute(q)).all()
+            names = {}
+            if rows:
+                gs = (await s.execute(select(Guest.id, Guest.name).where(Guest.id.in_([r[0] for r in rows])))).all()
+                names = {g[0]: g[1] for g in gs}
+            return [{"name": names.get(r[0], "Serpent"), "mass": int(r[1]), "kills": int(r[2])} for r in rows]

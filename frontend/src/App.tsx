@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { GameClient, type DeathInfo, type HudState, type UserSettings } from './game/client'
+import { ARENA_CODE, createArena, health } from './game/net/api'
+import { ConnectionOverlay } from './ui/ConnectionOverlay'
 import { DeathScreen } from './ui/DeathScreen'
 import { Hud } from './ui/Hud'
-import { Menu } from './ui/Menu'
+import { Menu, type ServerState } from './ui/Menu'
 import { SettingsModal } from './ui/SettingsModal'
 import { TouchControls } from './ui/TouchControls'
 import { loadProfile, loadSettings, saveProfile, saveSettings, type LocalProfile } from './ui/prefs'
+
+function codeFromUrl(): string {
+  const c = new URLSearchParams(location.search).get('arena')?.toUpperCase() ?? ''
+  return ARENA_CODE.test(c) ? c : ''
+}
 
 export function App() {
   const host = useRef<HTMLDivElement>(null)
@@ -15,17 +22,28 @@ export function App() {
   const [settings, setSettings] = useState<UserSettings>(loadSettings)
   const [showSettings, setShowSettings] = useState(false)
   const [profile, setProfile] = useState<LocalProfile>(loadProfile)
+  const [server, setServer] = useState<ServerState>({ online: null, players: 0 })
+  const [busy, setBusy] = useState(false)
+  const [menuError, setMenuError] = useState<string | null>(null)
+  const [initialCode] = useState(codeFromUrl)
+  const [fatal, setFatal] = useState<string | null>(null)
 
   useEffect(() => {
     const c = new GameClient()
     let alive = true
     const unsubs: (() => void)[] = []
-    void c.mount(host.current!).then(() => {
-      if (!alive) return
-      unsubs.push(c.onHud(setHud), c.onDeath(setDeath))
-      c.applySettings(loadSettings())
-      setClient(c)
-    })
+    c.mount(host.current!).then(
+      () => {
+        if (!alive) return
+        unsubs.push(c.onHud(setHud), c.onDeath(setDeath))
+        c.applySettings(loadSettings())
+        setClient(c)
+      },
+      (e: unknown) => {
+        console.error(e)
+        if (alive) setFatal('Your browser could not start the WebGL renderer. Try enabling hardware acceleration or another browser.')
+      },
+    )
     return () => {
       alive = false
       unsubs.forEach((u) => u())
@@ -39,23 +57,91 @@ export function App() {
   }, [settings, client])
 
   const mode = hud?.mode ?? 'menu'
-  const play = (p: LocalProfile) => {
+
+  // poll server health while the menu is open, so online buttons reflect reality
+  useEffect(() => {
+    if (mode !== 'menu') return
+    let alive = true
+    const check = () =>
+      health()
+        .then((h) => alive && setServer({ online: h.ok, players: h.players }))
+        .catch(() => alive && setServer({ online: false, players: 0 }))
+    void check()
+    const t = setInterval(check, 15000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [mode])
+
+  const remember = (p: LocalProfile) => {
     setProfile(p)
     saveProfile(p)
     setDeath(null)
+    setMenuError(null)
+  }
+
+  const playSolo = (p: LocalProfile) => {
+    remember(p)
     client?.startSolo(p.name, p.skin)
   }
+  const playQuick = (p: LocalProfile) => {
+    remember(p)
+    client?.startOnline(p.name, p.skin, { mode: 'quick' })
+  }
+  const joinArena = (p: LocalProfile, code: string) => {
+    remember(p)
+    client?.startOnline(p.name, p.skin, { mode: 'private', code })
+  }
+  const createAndJoin = async (p: LocalProfile) => {
+    remember(p)
+    setBusy(true)
+    try {
+      const { code } = await createArena(p.name)
+      client?.startOnline(p.name, p.skin, { mode: 'private', code })
+    } catch (e) {
+      setMenuError(e instanceof Error ? e.message : 'Could not create an arena')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const backToMenu = useCallback(() => {
+    setDeath(null)
+    client?.toMenu()
+  }, [client])
 
   return (
     <>
       <div className="stage" ref={host} />
+      {fatal && (
+        <div className="modal-bg" role="alert" data-testid="fatal">
+          <div className="panel modal" style={{ textAlign: 'center' }}>
+            <h2>Cannot start the game</h2>
+            <p>{fatal}</p>
+          </div>
+        </div>
+      )}
       {client && hud && (
         <div className="overlay">
           <Hud h={hud} onSettings={() => setShowSettings(true)} />
           {mode === 'playing' && <TouchControls client={client} />}
           {mode === 'menu' && (
-            <Menu profile={profile} best={client.best} onPlay={play} onSettings={() => setShowSettings(true)} />
+            <Menu
+              profile={profile}
+              best={client.best}
+              server={server}
+              initialCode={initialCode}
+              busy={busy}
+              error={menuError}
+              onSolo={playSolo}
+              onQuick={playQuick}
+              onCreate={(p) => void createAndJoin(p)}
+              onJoin={joinArena}
+              onSettings={() => setShowSettings(true)}
+            />
           )}
+          {hud.net && <ConnectionOverlay net={hud.net} mode={mode} onMenu={backToMenu} />}
           {mode === 'dead' && death && (
             <DeathScreen
               info={death}
@@ -65,10 +151,7 @@ export function App() {
                 client.respawn()
               }}
               onSpectate={() => client.spectate()}
-              onMenu={() => {
-                setDeath(null)
-                client.toMenu()
-              }}
+              onMenu={backToMenu}
             />
           )}
           {showSettings && (

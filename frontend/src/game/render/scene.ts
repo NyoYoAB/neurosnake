@@ -302,6 +302,12 @@ export class Scene {
     for (const s of order) {
       present.add(s.id)
       let v = this.views.get(s.id)
+      if (v && v.snake !== s && (v.snake.skin !== s.skin || v.snake.name !== s.name)) {
+        // same id, different serpent (switching between offline and online worlds)
+        v.destroy()
+        this.views.delete(s.id)
+        v = undefined
+      }
       const h = s.trail[0]
       this.headPos.set(s.id, { x: s.prevX + (h.x - s.prevX) * st.alpha, y: s.prevY + (h.y - s.prevY) * st.alpha })
       if (!v) {
