@@ -62,15 +62,24 @@ export function App() {
   useEffect(() => {
     if (mode !== 'menu') return
     let alive = true
+    let t: ReturnType<typeof setTimeout> | undefined
+    // re-check every 15 s while online, but every 2 s after a miss so a blip clears quickly
     const check = () =>
       health()
-        .then((h) => alive && setServer({ online: h.ok, players: h.players }))
-        .catch(() => alive && setServer({ online: false, players: 0 }))
+        .then((h) => {
+          if (!alive) return
+          setServer({ online: h.ok, players: h.players })
+          t = setTimeout(check, h.ok ? 15000 : 2000)
+        })
+        .catch(() => {
+          if (!alive) return
+          setServer({ online: false, players: 0 })
+          t = setTimeout(check, 2000)
+        })
     void check()
-    const t = setInterval(check, 15000)
     return () => {
       alive = false
-      clearInterval(t)
+      clearTimeout(t)
     }
   }, [mode])
 
@@ -127,6 +136,7 @@ export function App() {
           <Hud h={hud} onSettings={() => setShowSettings(true)} onAbility={() => client.useAbility()}
             onInstinct={() => client.useInstinct()}
             onPick={(i) => client.pickUpgrade(i)}
+            onMutation={() => client.useMutation()}
           />
           {mode === 'playing' && <TouchControls client={client} />}
           {mode === 'menu' && (

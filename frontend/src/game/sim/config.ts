@@ -58,3 +58,10 @@ export function upgradeBonus(ups: readonly number[], effect: UpgradeEffect): num
   for (const u of UPGRADES) if (u.effect === effect) b += (ups[u.id] ?? 0) * u.amount
   return b
 }
+
+/** energy storms and rare mutations */
+export const STORMS = CONFIG.storms
+export const MUTATIONS = CONFIG.mutations
+export const PHASE_DASH = 0
+export const REINFORCED = 1
+export const ENERGY_BURST = 2

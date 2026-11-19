@@ -12,7 +12,7 @@ npm install
 npm run dev   # open http://localhost:5420
 ```
 
-Controls: mouse to steer, hold click / Space / W to boost, E / Shift / right-click for your class ability, R for Predator Instinct, 1 / 2 / 3 to pick an evolution upgrade. Keyboard: A/D or arrows. Touch: drag to steer, BOOST and ability buttons.
+Controls: mouse to steer, hold click / Space / W to boost, E / Shift / right-click for your class ability, R for Predator Instinct, 1 / 2 / 3 to pick an evolution upgrade, F to unleash a mutation. Keyboard: A/D or arrows. Touch: drag to steer, BOOST and ability buttons.
 
 Classes: Viper (Dash), Phantom (Phase), Titan (Bulwark), Storm (Surge), Venom (Corrode). Pick one in the menu; tuning lives in `shared/game-config.json`.
 

@@ -220,3 +220,28 @@ def test_upgrade_offer_and_pick_over_the_socket(client):
         assert "of" not in got
         ws.send_text(json.dumps({"t": "up", "i": 9}))  # out of range: rejected by validation
         ws.send_text(json.dumps({"t": "leave"}))
+
+
+def test_storms_mutations_and_ability_events_reach_the_client(client):
+    tok = guest(client, "Zap")
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"t": "hello", "token": tok, "name": "Zap", "cls": 3, "mode": "quick"}))
+        me = json.loads(ws.receive_text())["you"]
+        recv_until(ws, lambda m: m.get("t") == "s")
+        room = next(iter(client.app.state.ns.rooms.rooms.values()))
+        snake = next(p.snake for p in room.players.values() if p.name == "Zap")
+        # own ability events are forwarded (sound and effects online)
+        ws.send_text(json.dumps({"t": "in", "a": 0.0, "x": True}))
+        recv_until(ws, lambda m: m.get("t") == "s" and any(e["type"] == "ability" and e["id"] == me for e in m.get("ev", [])))
+        # a storm forms on the next tick and is described in every snapshot
+        room.world.next_storm_tick = 0
+        st = recv_until(ws, lambda m: m.get("t") == "s" and m.get("st"))["st"][0]
+        assert len(st) == 6 and st[3] >= 400
+        # a held mutation is reported and can be used
+        snake.mut_hold = 400
+        snake.mut = 1  # Reinforced Scales
+        recv_until(ws, lambda m: m.get("t") == "s" and m.get("mu", [-1])[0] == 1)
+        ws.send_text(json.dumps({"t": "in", "a": 0.0, "m": True}))
+        used = recv_until(ws, lambda m: m.get("t") == "s" and m.get("mu", [0])[2] == 1)
+        assert used["mu"][0] == -1
+        ws.send_text(json.dumps({"t": "leave"}))

@@ -223,3 +223,35 @@ test('evolution choice and Predator Instinct', async ({ page, isMobile }) => {
   await expect(instinct).not.toHaveClass(/active/, { timeout: 6000 })
   await expect(instinct).toContainText(/\d+s/)
 })
+
+test('energy storm warning and a mutation unleashed with F', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'keyboard flow')
+  await page.goto('/')
+  await page.getByTestId('class-titan').click()
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  // a storm forms right on top of us
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c = (window as any).__neurosnake
+    const h = c.session.player.trail[0]
+    const st = c.session.world.spawnStorm(h.x, h.y, 2000)
+    st.vx = st.vy = 0
+  })
+  await expect(page.getByTestId('feed')).toContainText('energy storm')
+  await expect(page.getByTestId('storm-warn')).toBeVisible({ timeout: 8000 })
+
+  // hold Energy Burst, then unleash it
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const p = (window as any).__neurosnake.session.player
+    p.mutHold = 600
+    p.mut = 2
+  })
+  const btn = page.getByTestId('mutation-btn')
+  await expect(btn).toContainText('Energy Burst')
+  await page.keyboard.press('KeyF')
+  await expect(btn).toBeHidden()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.mut)).toBe(-1)
+})

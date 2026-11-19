@@ -20,6 +20,8 @@ export interface RSnake {
   alive: boolean
   cls: number
   abilityTicks: number
+  mutActive: number
+  mutTicks: number
 }
 
 const MAX_SAMPLES = 260
@@ -149,7 +151,8 @@ export class SnakeView {
     const shimmer = stage >= 5
     const band = Math.max(2, Math.round(9 / Math.max(1, spacing / 6)))
     const blink = s.shieldTicks > 0 ? 0.45 + 0.25 * Math.sin(time * 18) : 1
-    const phased = s.cls === PHANTOM && s.abilityTicks > 0
+    const mutating = s.mutTicks > 0 ? s.mutActive : -1
+    const phased = (s.cls === PHANTOM && s.abilityTicks > 0) || mutating === 0
     this.root.alpha = phased ? 0.3 + 0.1 * Math.sin(time * 9) : blink
 
     // --- body scales: sprite i draws sample i; new (tail) sprites are inserted at the bottom ---
@@ -299,8 +302,15 @@ export class SnakeView {
     }
 
     const powered = s.abilityTicks > 0 && !phased
-    this.aura.visible = (stage >= 5 && quality > 0) || powered
-    if (powered) {
+    this.aura.visible = (stage >= 5 && quality > 0) || powered || mutating === 1
+    if (mutating === 1) {
+      // Reinforced Scales: a hard golden glint
+      this.aura.x = p0.x
+      this.aura.y = p0.y
+      this.aura.tint = 0xffe08a
+      this.aura.scale.set((hr * 5 * (1 + 0.08 * Math.sin(time * 20))) / 64)
+      this.aura.alpha = 0.55
+    } else if (powered) {
       this.aura.x = p0.x
       this.aura.y = p0.y
       this.aura.tint = CLASS_COLORS[s.cls] ?? 0xffffff

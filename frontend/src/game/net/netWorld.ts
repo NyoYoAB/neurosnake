@@ -1,19 +1,23 @@
 import { CONFIG, UPGRADES, lengthFor, stageFor } from '../sim/config'
 import { IdGrid } from '../sim/spatial'
-import type { Food, GameEvent, Snake } from '../sim/world'
+import type { Food, GameEvent, Snake, Storm } from '../sim/world'
 
 /** Snapshot sent by the server every tick (see backend/app/room.py). */
 export interface Snapshot {
   t: 's'
   k: number
   full?: 1
-  /** known snakes: [id, x, y, angle, mass, flags(1 boost, 2 shield, 4 ability active)] */
+  /** known snakes: [id, x, y, angle, mass, flags(1 boost, 2 shield, 4 ability active, 8 phased by mutation, 16 reinforced)] */
   sn: [number, number, number, number, number, number][]
   /** snakes entering view, with their whole trail */
   nw?: NewSnake[]
   gone?: number[]
-  /** food added: [id, x, y, r, value, color, bornTick] */
-  fa?: [number, number, number, number, number, number, number][]
+  /** food added: [id, x, y, r, value, color, bornTick, kind] */
+  fa?: [number, number, number, number, number, number, number, number][]
+  /** energy storms: [id, x, y, r, age, life] */
+  st?: [number, number, number, number, number, number][]
+  /** your mutation: [held kind or -1, ticks left to use it, running kind or -1, ticks left] */
+  mu?: [number, number, number, number]
   fr?: number[]
   ev?: ServerEvent[]
   you: number | null
@@ -74,6 +78,7 @@ export class NetWorld {
   tick = 0
   snakes: Snake[] = []
   food = new Map<number, Food>()
+  storms: Storm[] = []
   youId: number | null = null
   focusId: number | null = null
   top: RankEntry[] = []
@@ -133,6 +138,8 @@ export class NetWorld {
       s.boosting = (flags & 1) !== 0
       s.shieldTicks = flags & 2 ? 1 : 0
       s.abilityTicks = flags & 4 ? 1 : 0
+      s.mutActive = flags & 8 ? 0 : flags & 16 ? 1 : -1
+      s.mutTicks = flags & 24 ? 1 : 0
       s.stage = stageFor(mass)
       if (mass > s.stats.maxMass) s.stats.maxMass = mass
       trim(s)
@@ -154,9 +161,9 @@ export class NetWorld {
       // a snake that just died stays one more tick so its body can burst into particles
       if (s && s.alive) this.removeSnake(id)
     }
-    for (const [id, x, y, r, value, color, born] of m.fa ?? []) {
+    for (const [id, x, y, r, value, color, born, kind] of m.fa ?? []) {
       if (this.food.has(id)) continue
-      this.food.set(id, { id, x, y, r, value, color, born })
+      this.food.set(id, { id, x, y, r, value, color, born, kind: kind ?? 0 })
       this.grid.add(id, x, y)
     }
     for (const id of m.fr ?? []) {
@@ -165,6 +172,7 @@ export class NetWorld {
       this.food.delete(id)
       this.grid.remove(id, f.x, f.y)
     }
+    this.storms = (m.st ?? []).map(([id, x, y, r, age, life]) => ({ id, x, y, r, age, life, vx: 0, vy: 0 }))
     this.tick = m.k
     this.youId = m.you
     this.focusId = m.fo
@@ -176,6 +184,7 @@ export class NetWorld {
         me.abilityTicks = m.ab[1]
       }
       if (me && m.up) me.ups = m.up
+      if (me && m.mu) [me.mut, me.mutHold, me.mutActive, me.mutTicks] = m.mu
       if (me) me.offer = m.of ?? []
     }
     if (m.lb) {
@@ -222,6 +231,11 @@ export class NetWorld {
       offersQueued: 0,
       peakStage: 1,
       pickInput: -1,
+      mut: -1,
+      mutHold: 0,
+      mutActive: n.f & 8 ? 0 : n.f & 16 ? 1 : -1,
+      mutTicks: n.f & 24 ? 1 : 0,
+      mutInput: false,
       dropAcc: 0,
       stats: { bornTick: tick, maxMass: existing?.stats.maxMass ?? n.m, foodEaten: 0, bestRank: 999 },
     }

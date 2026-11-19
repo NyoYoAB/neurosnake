@@ -35,6 +35,8 @@ class Input(_Msg):
     b: bool = False
     #: use the class ability
     x: bool = False
+    #: use the held mutation
+    m: bool = False
 
     @field_validator("a")
     @classmethod

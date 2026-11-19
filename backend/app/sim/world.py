@@ -8,8 +8,13 @@ from typing import Any, Literal
 
 from .config import (
     DT,
+    ENERGY_BURST,
+    MUTATIONS,
     PHANTOM,
+    PHASE_DASH,
+    REINFORCED,
     STORM,
+    STORMS,
     TICK_RATE,
     TITAN,
     UPGRADE_CHOICES,
@@ -44,6 +49,30 @@ class Food:
     value: int
     color: int
     born: int
+    #: 0 plain, 1 mutation fragment, 2 storm crystal
+    kind: int = 0
+
+
+FOOD_PLAIN, FOOD_FRAGMENT, FOOD_CRYSTAL = 0, 1, 2
+
+
+def js_round(x: float) -> int:
+    """JavaScript Math.round (halves round up), so both simulations agree."""
+    return math.floor(x + 0.5)
+
+
+@dataclass(slots=True)
+class Storm:
+    """A drifting energy storm: drains mass inside but keeps spawning rich crystals."""
+
+    id: int
+    x: float
+    y: float
+    vx: float
+    vy: float
+    r: float
+    age: int
+    life: int
 
 
 @dataclass(slots=True)
@@ -92,6 +121,14 @@ class Snake:
     peak_stage: int = 1
     #: index into offer chosen by the controller, -1 for none; consumed every tick
     pick_input: int = -1
+    #: held mutation kind (-1 none) and ticks left to use it
+    mut: int = -1
+    mut_hold: int = 0
+    #: running mutation effect (-1 none) and its ticks left
+    mut_active: int = -1
+    mut_ticks: int = 0
+    #: use the held mutation; consumed every tick
+    mut_input: bool = False
 
 
 @dataclass(slots=True)
@@ -115,8 +152,13 @@ class World:
         self.body_hash: SpatialHash[BodyRef] = SpatialHash(64)
         self._next_id = 1
         self.food_target = food_target if food_target is not None else F["target"]
+        self.storms: list[Storm] = []
+        self._fragments = 0
+        self._crystals = 0
         for _ in range(self.food_target):
             self.spawn_food()
+        #: tick at which the next storm forms
+        self.next_storm_tick: float = js_round(self.rng.range(*STORMS["firstDelay"]) * TICK_RATE)
 
     # ---------- food ----------
     def spawn_food(
@@ -126,6 +168,7 @@ class World:
         value: int | None = None,
         color: int | None = None,
         r: float | None = None,
+        kind: int = FOOD_PLAIN,
     ) -> Food:
         rng = self.rng
         if x is None or y is None:
@@ -143,14 +186,24 @@ class World:
             r=r if r is not None else min(F["maxRadius"] + 6, F["minRadius"] + value * 1.4 + rng.range(0, 1.5)),
             color=color if color is not None else rng.pick(FOOD_COLORS),
             born=self.tick,
+            kind=kind,
         )
+        if kind == FOOD_FRAGMENT:
+            self._fragments += 1
+        elif kind == FOOD_CRYSTAL:
+            self._crystals += 1
         self._next_id += 1
         self.food[f.id] = f
         self.food_grid.add(f.id, x, y)
         return f
 
     def remove_food(self, f: Food) -> None:
-        del self.food[f.id]
+        if self.food.pop(f.id, None) is None:
+            return
+        if f.kind == FOOD_FRAGMENT:
+            self._fragments -= 1
+        elif f.kind == FOOD_CRYSTAL:
+            self._crystals -= 1
         self.food_grid.remove(f.id, f.x, f.y)
 
     def query_food(self, x: float, y: float, r: float) -> list[Food]:
@@ -241,6 +294,7 @@ class World:
         for s in alive:
             self._handle_upgrade(s)
             self._trigger_ability(s)
+            self._handle_mutation(s, alive)
         for s in alive:
             self._move_snake(s)
         self._siphon(alive)
@@ -266,7 +320,7 @@ class World:
                     deaths[s] = hit
                 if k_dies and killer.shield_ticks <= 0 and killer not in deaths:
                     deaths[killer] = (s, "head")
-            elif cause == "wall" or not is_active(s, TITAN):
+            elif cause == "wall" or not body_proof(s):
                 deaths[s] = hit
 
         for s in alive:
@@ -278,15 +332,141 @@ class World:
         for s in alive:
             if s.ability_ticks > 0:
                 s.ability_ticks -= 1
+            if s.mut_ticks > 0:
+                s.mut_ticks -= 1
+                if s.mut_ticks == 0:
+                    s.mut_active = -1
 
         n = 0
         while len(self.food) < self.food_target and n < F["spawnPerTick"]:
             n += 1
             self.spawn_food()
+        self._update_storms()
+        self._spawn_fragments()
 
         self._update_ranks()
         self.tick += 1
         self._in_step = False
+
+    def _handle_mutation(self, s: Snake, alive: list[Snake]) -> None:
+        """Uses (or lets expire) a held mutation."""
+        if s.mut >= 0:
+            if s.mut_input:
+                kind = s.mut
+                k = MUTATIONS["kinds"][kind]
+                s.mut = -1
+                s.mut_hold = 0
+                hx, hy = s.trail[0]
+                self._emit({"type": "mutate", "id": s.id, "kind": kind, "x": hx, "y": hy})
+                if kind == ENERGY_BURST:
+                    self._energy_burst(s, alive)
+                else:
+                    s.mut_active = kind
+                    s.mut_ticks = js_round(k["duration"] * TICK_RATE)
+            else:
+                s.mut_hold -= 1
+                if s.mut_hold <= 0:
+                    s.mut = -1
+                    s.mut_hold = 0
+        s.mut_input = False
+
+    def _energy_burst(self, s: Snake, alive: list[Snake]) -> None:
+        """Knocks a share of mass off every rival nearby, scattered as food."""
+        k = MUTATIONS["kinds"][ENERGY_BURST]
+        rng = self.rng
+        hx, hy = s.trail[0]
+        for o in alive:
+            if o is s or not o.alive or o.shield_ticks > 0 or phased(o):
+                continue
+            ox, oy = o.trail[0]
+            if math.hypot(ox - hx, oy - hy) > k["radius"]:
+                continue
+            loss = min(o.mass * k["ratio"], o.mass - S["startMass"])
+            if loss <= 0:
+                continue
+            o.mass -= loss
+            pieces = min(8, math.ceil(loss / 3))
+            v = max(1, js_round(loss / pieces))
+            colors = SKIN_COLORS[o.skin] if 0 <= o.skin < len(SKIN_COLORS) else SKIN_COLORS[0]
+            # scattered beyond the victim's own reach, so it cannot simply swallow it back
+            ring = radius_for(o.mass) + 70
+            for i in range(pieces):
+                a = rng.range(0, math.pi * 2)
+                d = ring + rng.range(0, 70)
+                self.spawn_food(ox + math.cos(a) * d, oy + math.sin(a) * d, v, colors[i % len(colors)])
+
+    def _update_storms(self) -> None:
+        """Forms, drifts, drains and feeds energy storms."""
+        rng = self.rng
+        if self.tick >= self.next_storm_tick:
+            a = rng.range(0, math.pi * 2)
+            d = math.sqrt(rng.next()) * R * 0.6
+            self.spawn_storm(math.cos(a) * d, math.sin(a) * d, rng.range(*STORMS["radius"]))
+        warm = STORMS["warmup"] * TICK_RATE
+        fade = STORMS["fade"] * TICK_RATE
+        start_mass = S["startMass"]
+        for st in self.storms:
+            st.age += 1
+            st.x += st.vx * DT
+            st.y += st.vy * DT
+            dc = math.hypot(st.x, st.y)
+            if dc + st.r * 0.3 > R * 0.85 and dc > 0:
+                st.vx = (-st.x / dc) * STORMS["drift"]
+                st.vy = (-st.y / dc) * STORMS["drift"]
+            if st.age < warm or st.age > st.life - fade:
+                continue
+            for s in self.snakes:
+                if not s.alive or s.shield_ticks > 0:
+                    continue
+                hx, hy = s.trail[0]
+                if math.hypot(hx - st.x, hy - st.y) > st.r:
+                    continue
+                loss = s.mass * STORMS["drainPerSec"] * DT
+                if s.mass - loss >= start_mass:
+                    s.mass -= loss
+            i = 0
+            while i < STORMS["foodPerTick"] and self._crystals < STORMS["foodCap"]:
+                i += 1
+                ca = rng.range(0, math.pi * 2)
+                cd = math.sqrt(rng.next()) * st.r * 0.92
+                v = rng.int(*STORMS["foodValue"])
+                col = STORMS["colors"][rng.int(0, len(STORMS["colors"]) - 1)]
+                self.spawn_food(st.x + math.cos(ca) * cd, st.y + math.sin(ca) * cd, v, col, None, FOOD_CRYSTAL)
+        self.storms = [st for st in self.storms if st.age < st.life]
+
+    def spawn_storm(self, x: float, y: float, r: float) -> Storm:
+        """Starts a storm now and schedules the next one after it ends."""
+        da = self.rng.range(0, math.pi * 2)
+        st = Storm(
+            id=self._next_id,
+            x=x,
+            y=y,
+            vx=math.cos(da) * STORMS["drift"],
+            vy=math.sin(da) * STORMS["drift"],
+            r=r,
+            age=0,
+            life=js_round(STORMS["duration"] * TICK_RATE),
+        )
+        self._next_id += 1
+        self.storms.append(st)
+        self.next_storm_tick = self.tick + st.life + js_round(self.rng.range(*STORMS["interval"]) * TICK_RATE)
+        return st
+
+    def _spawn_fragments(self) -> None:
+        """Keeps a few rare mutation fragments in the arena, often inside storms."""
+        rng = self.rng
+        if self._fragments >= MUTATIONS["fragments"] or rng.next() >= MUTATIONS["spawnChance"]:
+            return
+        st = self.storms[0] if self.storms else None
+        if st is not None and rng.next() < MUTATIONS["inStormChance"]:
+            a = rng.range(0, math.pi * 2)
+            d = math.sqrt(rng.next()) * st.r * 0.8
+            x, y = st.x + math.cos(a) * d, st.y + math.sin(a) * d
+        else:
+            a = rng.range(0, math.pi * 2)
+            d = math.sqrt(rng.next()) * (R - 80)
+            x, y = math.cos(a) * d, math.sin(a) * d
+        self.spawn_food(x, y, MUTATIONS["fragmentValue"], MUTATIONS["color"], MUTATIONS["fragmentRadius"], FOOD_FRAGMENT)
 
     def _handle_upgrade(self, s: Snake) -> None:
         pick = s.pick_input
@@ -314,8 +494,8 @@ class World:
             s.ability_cd -= 1
         if s.ability_input and s.ability_cd == 0 and s.ability_ticks == 0:
             c = class_of(s.cls)
-            s.ability_ticks = round(c["duration"] * TICK_RATE)
-            s.ability_cd = round(c["cooldown"] * TICK_RATE * (1 - upgrade_bonus(s.ups, "cooldown")))
+            s.ability_ticks = js_round(c["duration"] * TICK_RATE)
+            s.ability_cd = js_round(c["cooldown"] * TICK_RATE * (1 - upgrade_bonus(s.ups, "cooldown")))
             if s.cls == STORM:
                 s.surge = True
             self._emit({"type": "ability", "id": s.id, "cls": s.cls})
@@ -329,7 +509,7 @@ class World:
                 continue
             hx, hy = v.trail[0]
             for o in alive:
-                if o is v or o.shield_ticks > 0 or is_active(o, PHANTOM):
+                if o is v or o.shield_ticks > 0 or phased(o):
                     continue
                 ox, oy = o.trail[0]
                 if math.hypot(ox - hx, oy - hy) > c["radius"]:
@@ -351,7 +531,8 @@ class World:
         dash = is_active(s, VIPER)
         s.boosting = not dash and s.boost_input and s.mass > S["boostMinMass"]
         speed = S["baseSpeed"] * (class_of(VIPER)["speedMult"] if dash else S["boostMultiplier"] if s.boosting else 1)
-        step = speed * DT * (1 + upgrade_bonus(s.ups, "speed"))
+        dash_mut = MUTATIONS["kinds"][PHASE_DASH]["speedMult"] if s.mut_active == PHASE_DASH and s.mut_ticks > 0 else 1
+        step = speed * DT * (1 + upgrade_bonus(s.ups, "speed")) * dash_mut
         s.trail.insert(0, [head[0] + math.cos(s.angle) * step, head[1] + math.sin(s.angle) * step])
         s.trail_len += step
 
@@ -390,7 +571,7 @@ class World:
         bh = self.body_hash
         bh.clear()
         for s in alive:
-            if s.shield_ticks > 0 or is_active(s, PHANTOM):
+            if s.shield_ticks > 0 or phased(s):
                 continue
             stride = max(1, math.floor(radius_for(s.mass) / 14))
             trail = s.trail
@@ -403,7 +584,7 @@ class World:
         r = radius_for(s.mass)
         if math.hypot(hx, hy) + r * 0.5 > R:
             return (None, "wall")
-        if is_active(s, PHANTOM):
+        if phased(s):
             return None  # phased: passes through bodies
         result: tuple[Snake | None, Cause] | None = None
         best_d = math.inf
@@ -440,6 +621,10 @@ class World:
             self.remove_food(f)
             s.mass += f.value * worth
             s.stats.food_eaten += f.value
+            if f.kind == FOOD_FRAGMENT:
+                s.mut = self.rng.int(0, len(MUTATIONS["kinds"]) - 1)
+                s.mut_hold = js_round(MUTATIONS["hold"] * TICK_RATE)
+                self._emit({"type": "mutation", "id": s.id, "kind": s.mut})
             self._emit({"type": "eat", "id": s.id, "x": f.x, "y": f.y, "value": f.value, "color": f.color, "foodId": f.id})
         if s.mass > s.stats.max_mass:
             s.stats.max_mass = s.mass
@@ -502,3 +687,13 @@ class World:
 
 def is_active(s: Snake, cls: int) -> bool:
     return s.cls == cls and s.ability_ticks > 0
+
+
+def phased(s: Snake) -> bool:
+    """Passes through bodies (Phantom Phase or the Phase Dash mutation)."""
+    return is_active(s, PHANTOM) or (s.mut_active == PHASE_DASH and s.mut_ticks > 0)
+
+
+def body_proof(s: Snake) -> bool:
+    """Survives body crashes (Titan Bulwark or Reinforced Scales)."""
+    return is_active(s, TITAN) or (s.mut_active == REINFORCED and s.mut_ticks > 0)

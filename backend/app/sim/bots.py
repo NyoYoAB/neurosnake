@@ -9,7 +9,20 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .config import PHANTOM, STORM, TITAN, VENOM, VIPER, WORLD_RADIUS, class_of, radius_for
+from .config import (
+    ENERGY_BURST,
+    MUTATIONS,
+    PHANTOM,
+    PHASE_DASH,
+    REINFORCED,
+    STORM,
+    TITAN,
+    VENOM,
+    VIPER,
+    WORLD_RADIUS,
+    class_of,
+    radius_for,
+)
 from .rng import Rng, wrap_angle
 from .world import Snake, World
 
@@ -105,6 +118,12 @@ def bot_think(world: World, me: Snake, brain: BotBrain) -> None:
             brain.wander = wrap_angle(brain.wander + rng.range(-1, 1))
         to_center = math.atan2(-hy, -hx)
         goal = to_center if math.hypot(hx, hy) > R * 0.7 else brain.wander
+    # small serpents flee energy storms; bigger ones dive in for the crystals
+    if me.mass < STORM_BRAVE:
+        for st in world.storms:
+            if math.hypot(hx - st.x, hy - st.y) < st.r + 140:
+                goal = math.atan2(hy - st.y, hx - st.x)
+                break
     brain.goal_angle = goal
 
     reach = 70 + r * 3.2 + (60 if me.boosting else 0)
@@ -151,3 +170,18 @@ def bot_think(world: World, me: Snake, brain: BotBrain) -> None:
             me.ability_input = any(
                 o.alive and o is not me and math.hypot(o.trail[0][0] - hx, o.trail[0][1] - hy) < vr for o in world.snakes
             )
+
+    # held mutation: use it when it matters
+    if me.mut == PHASE_DASH:
+        me.mut_input = current_danger > 1.5
+    elif me.mut == REINFORCED:
+        me.mut_input = current_danger > 1.0
+    elif me.mut == ENERGY_BURST:
+        br = MUTATIONS["kinds"][ENERGY_BURST]["radius"] * 0.7
+        me.mut_input = any(
+            o.alive and o is not me and o.mass > 40 and math.hypot(o.trail[0][0] - hx, o.trail[0][1] - hy) < br for o in world.snakes
+        )
+
+
+#: bots at least this heavy are not afraid of storms
+STORM_BRAVE = 90
