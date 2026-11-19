@@ -69,6 +69,8 @@ export interface DeathInfo {
   bestRank: number
   newBest: boolean
   online: boolean
+  /** XP the server awarded (online lives only) */
+  xp: number | null
 }
 
 export interface UserSettings extends Settings {
@@ -473,6 +475,7 @@ export class GameClient {
             bestRank: me.stats.bestRank,
             newBest,
             online: !!this.net,
+            xp: this.net?.lastDead?.id === me.id ? (this.net.lastDead.xp ?? null) : null,
           }
           for (const fn of this.deathListeners) fn(info)
         } else if (me && e.killer === me.id) {

@@ -152,3 +152,40 @@ test('accounts: create one from the guest, sign out, sign back in on a fresh dev
   await expect(other.getByTestId('account-btn')).toHaveText(`@${username}`, { timeout: 20_000 })
   await ctx.close()
 })
+
+test('progression: an online life earns server XP, shown on death and in the match history', async ({ page, isMobile }) => {
+  test.skip(!!isMobile, 'desktop flow')
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await expect(page.getByTestId('play-quick')).toBeEnabled({ timeout: 20_000 })
+  await page.getByTestId('name-input').fill('Climber')
+  await page.getByTestId('play-quick').click()
+  await expect(page.getByTestId('hud')).toBeVisible({ timeout: 20_000 })
+  // swim straight out to the arena wall (anything that eats us on the way ends the life just as well)
+  const box = (await page.getByTestId('game-canvas').boundingBox())!
+  await expect(async () => {
+    if (await page.getByTestId('death-screen').isVisible()) return
+    const head = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const p = (window as any).__neurosnake.session.player
+      return p?.alive ? p.trail[0] : null
+    })
+    if (head) {
+      const d = Math.hypot(head.x, head.y) || 1
+      await page.mouse.move(box.width / 2 + (head.x / d) * 300, box.height / 2 + (head.y / d) * 300)
+    }
+    await expect(page.getByTestId('death-screen')).toBeVisible({ timeout: 1_000 })
+  }).toPass({ timeout: 90_000 })
+  await expect(page.getByTestId('death-xp')).toHaveText(/^\+\d+ XP$/)
+  const gained = Number((await page.getByTestId('death-xp').textContent())!.replace(/\D/g, ''))
+  await page.getByTestId('to-menu').click()
+  // the menu loads the server's record: level chip, then the history with this life on top
+  await expect(page.getByTestId('level-chip')).toContainText('Lv 1')
+  await page.getByTestId('level-chip').click()
+  await expect(page.getByTestId('history-level')).toContainText('1')
+  const row = page.getByTestId('history-table').locator('tbody tr').first()
+  await expect(row).toContainText(`+${gained}`)
+  await expect(row).toContainText('Quick')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('history')).toBeHidden()
+})

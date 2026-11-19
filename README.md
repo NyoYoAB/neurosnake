@@ -18,7 +18,7 @@ Biomes: portal gates in the core, thornbrakes (slow) in the Emerald Jungle, dead
 
 Every few minutes the Abyssal Wyrm, a colossal Apex creature, rises from the deep and hunts. Its body kills, but its glowing tail can be bitten: bring it below 40% and it becomes a feast.
 
-Accounts are optional: **Sign in** in the menu turns your guest into an account (username and password, no email) so your progress follows you to other devices.
+Online lives earn XP, computed by the server, toward levels; the menu's level chip opens your match history. Accounts are optional: **Sign in** in the menu turns your guest into an account (username and password, no email) so your progress follows you to other devices.
 
 Classes: Viper (Dash), Phantom (Phase), Titan (Bulwark), Storm (Surge), Venom (Corrode). Pick one in the menu; tuning lives in `shared/game-config.json`.
 

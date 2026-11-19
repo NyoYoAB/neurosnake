@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ARENA_CODE, topScores, type TopEntry } from '../game/net/api'
+import { ARENA_CODE, topScores, type Profile, type TopEntry } from '../game/net/api'
 import { CLASSES, CLASS_COLORS } from '../game/sim/config'
 import { SKINS } from '../game/sim/skins'
 import { SkinPreview } from './SkinPreview'
@@ -26,9 +26,12 @@ interface Props {
   /** signed-in username, or null */
   account: string | null
   onAccount: () => void
+  /** server-side progress (level, history), when known */
+  progress: Profile | null
+  onHistory: () => void
 }
 
-export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings, account, onAccount }: Props) {
+export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings, account, onAccount, progress, onHistory }: Props) {
   const [name, setName] = useState(profile.name)
   const [skin, setSkin] = useState(profile.skin)
   const [cls, setCls] = useState(profile.cls)
@@ -115,6 +118,14 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
           )}
 
           <div className="stats-mini">
+            {progress && (
+              <button className="level-chip" onClick={onHistory} data-testid="level-chip" aria-label={`Level ${progress.level}: open your progress and match history`}>
+                <b>Lv {progress.level}</b>
+                <span className="level-bar" aria-hidden>
+                  <i style={{ width: `${progress.levelNeed ? Math.min(100, (100 * progress.levelXp) / progress.levelNeed) : 100}%` }} />
+                </span>
+              </button>
+            )}
             <div>
               <b data-testid="best-mass">{best.toLocaleString()}</b>Personal best mass
             </div>

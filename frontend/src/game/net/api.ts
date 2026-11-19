@@ -98,7 +98,12 @@ export interface Profile {
   games: number
   totalKills: number
   bestMass: number
-  recent: { mode: string; maxMass: number; kills: number; seconds: number; bestRank: number; at: string | null }[]
+  xp: number
+  level: number
+  /** XP earned inside the current level, and how much the level spans (0 at the level cap) */
+  levelXp: number
+  levelNeed: number
+  recent: { mode: string; maxMass: number; kills: number; seconds: number; bestRank: number; xp: number; at: string | null }[]
   /** username when this identity has an account */
   account: string | null
 }

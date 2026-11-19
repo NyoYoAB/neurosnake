@@ -58,6 +58,11 @@ export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu }:
         <h1>{info.cause === 'wall' || info.cause === 'pillar' ? 'SHATTERED' : info.cause === 'lava' ? 'BURNED' : info.cause === 'left' ? 'DISCONNECTED' : 'EATEN'}</h1>
         <p className="by">{how}</p>
         {info.newBest && <div className="newbest">NEW PERSONAL BEST</div>}
+        {info.xp !== null && (
+          <div className="xp-gain" data-testid="death-xp">
+            +{info.xp} XP
+          </div>
+        )}
         <div className="death-grid">
           <div>
             <small>Peak mass</small>

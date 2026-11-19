@@ -61,6 +61,8 @@ export interface DeadInfo {
   kills: number
   seconds: number
   bestRank: number
+  /** XP the server awarded for this life (absent when it was not recorded) */
+  xp?: number
 }
 
 type ServerEvent = GameEvent

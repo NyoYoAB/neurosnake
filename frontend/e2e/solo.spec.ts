@@ -19,11 +19,24 @@ test.beforeEach(async ({ page }) => {
   }
 })
 
-/** Starts Solo Survival with a long spawn shield, for scripted checks that a stray bot, pillar or lava pool must not cut short. */
+/** Starts Solo Survival with a long shield from the very first tick, for scripted checks that a stray bot, pillar or
+ *  lava pool must not cut short (on a loaded machine running at a dozen FPS, a bot can eat a fresh hatchling at once). */
 async function startSolo(page: Page): Promise<void> {
+  // shield the hatchling synchronously as it spawns, before the first tick
+  await page.waitForFunction(() => !!(window as any).__neurosnake) // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c = (window as any).__neurosnake
+    if (c.__shieldWrapped) return
+    c.__shieldWrapped = true
+    const start = c.startSolo.bind(c)
+    c.startSolo = (...args: unknown[]) => {
+      start(...args)
+      c.session.player.shieldTicks = 100000
+    }
+  })
   await page.getByTestId('play-solo').click()
   await expect(page.getByTestId('hud')).toBeVisible()
-  await page.evaluate(() => ((window as any).__neurosnake.session.player.shieldTicks = 100000)) // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
 async function probe(page: Page): Promise<Probe> {
@@ -164,9 +177,7 @@ test('real unscripted play: simulation keeps real time with 20 bots', async ({ p
 test('mobile: touch stick steers and boost button works', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'touch only')
   await page.goto('/')
-  await page.getByTestId('play-solo').click()
-  await expect(page.getByTestId('hud')).toBeVisible()
-  await page.evaluate(() => ((window as any).__neurosnake.session.player.shieldTicks = 100000))
+  await startSolo(page)
   const canvas = page.getByTestId('game-canvas')
   const box = (await canvas.boundingBox())!
   // drag a virtual stick to the left (angle ~ PI)

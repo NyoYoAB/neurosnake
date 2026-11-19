@@ -6,10 +6,12 @@ import datetime as dt
 import logging
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func, select
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .progress import level_info
 
 log = logging.getLogger("neurosnake.db")
 
@@ -30,6 +32,7 @@ class Guest(Base):
     games: Mapped[int] = mapped_column(Integer, default=0)
     total_kills: Mapped[int] = mapped_column(Integer, default=0)
     best_mass: Mapped[int] = mapped_column(Integer, default=0)
+    xp: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class Account(Base):
@@ -57,7 +60,24 @@ class Match(Base):
     kills: Mapped[int] = mapped_column(Integer)
     seconds: Mapped[int] = mapped_column(Integer)
     best_rank: Mapped[int] = mapped_column(Integer)
+    xp: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+
+
+#: columns added after a table first shipped: ``create_all`` only creates missing tables, so an existing
+#: database gets these with ALTER TABLE (additive only, with a default, safe to run on every start)
+ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    ("guests", "xp", "INTEGER NOT NULL DEFAULT 0"),
+    ("matches", "xp", "INTEGER NOT NULL DEFAULT 0"),
+]
+
+
+def _add_missing_columns(conn) -> None:  # type: ignore[no-untyped-def]
+    insp = inspect(conn)
+    for table, column, ddl in ADDED_COLUMNS:
+        if column not in {c["name"] for c in insp.get_columns(table)}:
+            log.info("adding column %s.%s", table, column)
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 
 class Database:
@@ -68,6 +88,7 @@ class Database:
     async def init(self) -> None:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_add_missing_columns)
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -110,6 +131,7 @@ class Database:
                 await s.commit()
 
     async def record_match(self, guest_id: str, name: str, mode: str, r: dict[str, Any]) -> None:
+        """Stores one finished life; ``r[\"xp\"]`` is what the server awarded for it."""
         async with self.session() as s:
             g = await s.get(Guest, guest_id)
             if g is None:
@@ -119,6 +141,7 @@ class Database:
             g.games = (g.games or 0) + 1
             g.total_kills = (g.total_kills or 0) + int(r["kills"])
             g.best_mass = max(g.best_mass or 0, int(r["max_mass"]))
+            g.xp = (g.xp or 0) + int(r.get("xp", 0))
             s.add(
                 Match(
                     guest_id=guest_id,
@@ -129,6 +152,7 @@ class Database:
                     kills=int(r["kills"]),
                     seconds=int(r["seconds"]),
                     best_rank=int(r["best_rank"]),
+                    xp=int(r.get("xp", 0)),
                 )
             )
             await s.commit()
@@ -148,6 +172,8 @@ class Database:
                 "games": g.games,
                 "totalKills": g.total_kills,
                 "bestMass": g.best_mass,
+                "xp": g.xp or 0,
+                **level_info(g.xp or 0),
                 "recent": [
                     {
                         "mode": m.mode,
@@ -155,6 +181,7 @@ class Database:
                         "kills": m.kills,
                         "seconds": m.seconds,
                         "bestRank": m.best_rank,
+                        "xp": m.xp or 0,
                         "at": m.created_at.isoformat() if m.created_at else None,
                     }
                     for m in rows

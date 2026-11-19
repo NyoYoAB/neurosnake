@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from .progress import match_xp
 from .security import TokenBucket, clean_name
 from .sim.bots import BotBrain, bot_think, make_brain
 from .sim.config import DT, TICK_RATE, S
@@ -247,23 +248,22 @@ class Room:
         if not self.players:
             self.empty_since = time.monotonic()
 
-    def _record(self, p: Player) -> None:
+    def _record(self, p: Player) -> int | None:
+        """Saves the life once and returns the XP it earned (None if nothing was recorded)."""
         s = p.snake
         if s is None or self.on_result is None or s.meta.get("recorded"):
-            return
+            return None
         s.meta["recorded"] = True
-        self.on_result(
-            p.guest_id,
-            p.name,
-            self.mode,
-            {
-                "max_mass": int(s.stats.max_mass),
-                "final_mass": int(s.mass),
-                "kills": s.kills,
-                "seconds": round((self.world.tick - s.stats.born_tick) / TICK_RATE),
-                "best_rank": s.stats.best_rank,
-            },
-        )
+        result = {
+            "max_mass": int(s.stats.max_mass),
+            "final_mass": int(s.mass),
+            "kills": s.kills,
+            "seconds": round((self.world.tick - s.stats.born_tick) / TICK_RATE),
+            "best_rank": s.stats.best_rank,
+        }
+        result["xp"] = match_xp(result)
+        self.on_result(p.guest_id, p.name, self.mode, result)
+        return result["xp"]
 
     # ---------- loop ----------
     async def run(self) -> None:
@@ -338,7 +338,9 @@ class Room:
                         "seconds": round((w.tick - victim.stats.born_tick) / TICK_RATE),
                         "bestRank": victim.stats.best_rank,
                     }
-                    self._record(p)
+                    xp = self._record(p)
+                    if xp is not None:
+                        p.pending_dead["xp"] = xp
 
         now = time.monotonic()
         for p in list(self.players.values()):
