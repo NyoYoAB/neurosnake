@@ -3,6 +3,7 @@ import math
 from app.sim.bots import bot_think, make_brain
 from app.sim.config import DT, S, length_for, radius_for, stage_for, turn_rate_for
 from app.sim.rng import Rng, wrap_angle
+from app.sim.terrain import NO_TERRAIN
 from app.sim.world import World
 
 
@@ -29,7 +30,7 @@ def lone_snake(world: World, mass: float = 12):
 
 
 def test_movement_and_turn_limit():
-    w = World(1, food_target=0)
+    w = World(1, food_target=0, terrain=NO_TERRAIN)
     s = lone_snake(w)
     s.cls = 2  # Titan: no turning bonus
     x0, y0 = s.trail[0]
@@ -42,7 +43,7 @@ def test_movement_and_turn_limit():
 
 
 def test_trail_is_trimmed_to_length():
-    w = World(2, food_target=0)
+    w = World(2, food_target=0, terrain=NO_TERRAIN)
     s = lone_snake(w, 100)
     for _ in range(50):
         w.step()
@@ -51,7 +52,7 @@ def test_trail_is_trimmed_to_length():
 
 
 def test_boost_drains_and_drops_food():
-    w = World(3, food_target=0)
+    w = World(3, food_target=0, terrain=NO_TERRAIN)
     s = lone_snake(w, 200)
     s.boost_input = True
     for _ in range(40):
@@ -62,7 +63,7 @@ def test_boost_drains_and_drops_food():
 
 
 def test_eating_grows_and_evolves():
-    w = World(4, food_target=0)
+    w = World(4, food_target=0, terrain=NO_TERRAIN)
     s = lone_snake(w, 55)
     hx, hy = s.trail[0]
     w.spawn_food(hx + math.cos(s.angle) * 10, hy + math.sin(s.angle) * 10, 10)
@@ -73,7 +74,7 @@ def test_eating_grows_and_evolves():
 
 
 def test_wall_kills_and_leaves_food():
-    w = World(5, food_target=0)
+    w = World(5, food_target=0, terrain=NO_TERRAIN)
     s = lone_snake(w, 100)
     s.trail[0] = [S["radiusMax"] + 3200, 0]
     w.step()
@@ -83,7 +84,7 @@ def test_wall_kills_and_leaves_food():
 
 
 def test_body_collision_credits_the_killer():
-    w = World(6, food_target=0)
+    w = World(6, food_target=0, terrain=NO_TERRAIN)
     big = lone_snake(w, 300)
     small = lone_snake(w, 12)
     # place the small head right on the big body, away from its head
@@ -98,7 +99,7 @@ def test_body_collision_credits_the_killer():
 
 
 def test_spawn_shield_protects():
-    w = World(7, food_target=0)
+    w = World(7, food_target=0, terrain=NO_TERRAIN)
     big = lone_snake(w, 300)
     small = w.spawn_snake("s", 1, False)
     mid = big.trail[len(big.trail) // 2]

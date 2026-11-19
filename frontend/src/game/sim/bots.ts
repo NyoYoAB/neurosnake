@@ -31,12 +31,38 @@ export function makeBrain(rng: Rng, skill = rng.next()): BotBrain {
   }
 }
 
-function dangerAlong(world: World, me: Snake, angle: number, reach: number, r: number): number {
+/** a hazard as the bots see it: effective radius and how much they fear it */
+interface Hazard {
+  x: number
+  y: number
+  r: number
+  w: number
+}
+
+/** terrain hazards near a point (pillars are deadly, lava hurts, whirlpools disorient) */
+function nearHazards(world: World, x: number, y: number, range: number): Hazard[] {
+  const out: Hazard[] = []
+  const t = world.terrain
+  const add = (list: { x: number; y: number; r: number }[], margin: number, w: number) => {
+    for (const d of list) if (Math.hypot(d.x - x, d.y - y) < d.r + range) out.push({ x: d.x, y: d.y, r: d.r + margin, w })
+  }
+  add(t.pillars, 30, 2)
+  add(t.lava, 0, 1.2)
+  add(t.whirlpools, 0, 0.5)
+  return out
+}
+
+function dangerAlong(world: World, me: Snake, angle: number, reach: number, r: number, hz: Hazard[]): number {
   const h = me.trail[0]
   let danger = 0
   for (const frac of [0.35, 0.7, 1]) {
     const px = h.x + Math.cos(angle) * reach * frac
     const py = h.y + Math.sin(angle) * reach * frac
+    for (const z of hz) {
+      const lim = z.r + r
+      const dd = Math.hypot(z.x - px, z.y - py)
+      if (dd < lim) danger += ((lim - dd) / lim) * (z.w / frac)
+    }
     const wallGap = R - Math.hypot(px, py)
     if (wallGap < r * 2 + 30) danger += (r * 2 + 30 - wallGap) / 10 / frac
     world.bodyHash.query(px, py, r + 50, (ref) => {
@@ -116,12 +142,13 @@ export function botThink(world: World, me: Snake, brain: BotBrain): void {
 
   // --- pick safest heading near the goal ---
   const reach = 70 + r * 3.2 + (me.boosting ? 60 : 0)
+  const hz = nearHazards(world, h.x, h.y, reach + r + 40)
   let bestAngle = me.angle
   let bestScore = -Infinity
   let currentDanger = 0
   for (const off of FAN) {
     const a = wrapAngle(me.angle + off)
-    const danger = dangerAlong(world, me, a, reach, r)
+    const danger = dangerAlong(world, me, a, reach, r, hz)
     if (off === 0) currentDanger = danger
     const score = Math.cos(wrapAngle(a - goal)) * 1.2 - danger * brain.caution - Math.abs(off) * 0.08
     if (score > bestScore) {
@@ -130,7 +157,7 @@ export function botThink(world: World, me: Snake, brain: BotBrain): void {
     }
   }
   // direct line to the goal if it is clear
-  const directDanger = dangerAlong(world, me, goal, reach, r)
+  const directDanger = dangerAlong(world, me, goal, reach, r, hz)
   if (directDanger * brain.caution < 0.05 && 1.2 > bestScore) bestAngle = goal
 
   me.targetAngle = bestAngle

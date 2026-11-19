@@ -3,6 +3,7 @@
 import math
 
 from app.sim.config import DT, ENERGY_BURST, MUTATIONS, PHASE_DASH, REINFORCED, STORMS, TICK_RATE, TITAN, S, length_for
+from app.sim.terrain import NO_TERRAIN
 from app.sim.world import FOOD_CRYSTAL, FOOD_FRAGMENT, Snake, World, js_round, phased
 
 T = TICK_RATE
@@ -21,7 +22,7 @@ def place(s: Snake, x: float, y: float, angle: float) -> None:
 
 
 def quiet() -> World:
-    w = World(9, food_target=0)
+    w = World(9, food_target=0, terrain=NO_TERRAIN)
     w.next_storm_tick = math.inf
     return w
 

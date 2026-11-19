@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from .config import (
+    CONFIG,
     DT,
     ENERGY_BURST,
     MUTATIONS,
@@ -35,9 +36,13 @@ from .config import (
 from .rng import Rng, wrap_angle
 from .skins import FOOD_COLORS, SKIN_COLORS
 from .spatial import IdGrid, SpatialHash
+from .terrain import TERRAIN, Disc, Terrain, inside
 
 R = WORLD_RADIUS
-Cause = Literal["body", "head", "wall", "left"]
+TC = CONFIG["terrain"]
+
+
+Cause = Literal["body", "head", "wall", "left", "pillar", "lava"]
 
 
 @dataclass(slots=True)
@@ -129,6 +134,10 @@ class Snake:
     mut_ticks: int = 0
     #: use the held mutation; consumed every tick
     mut_input: bool = False
+    #: ticks before a portal can be used again
+    portal_cd: int = 0
+    #: tick of the last portal jump (-1 never); the room re-sends the whole body then
+    warp_tick: int = -1
 
 
 @dataclass(slots=True)
@@ -140,8 +149,10 @@ class BodyRef:
 
 
 class World:
-    def __init__(self, seed: int = 1337, food_target: int | None = None) -> None:
+    def __init__(self, seed: int = 1337, food_target: int | None = None, terrain: Terrain = TERRAIN) -> None:
         self.rng = Rng(seed)
+        #: biome hazards (a flat arena in some unit tests)
+        self.terrain = terrain
         self.tick = 0
         self.snakes: list[Snake] = []
         self.food: dict[int, Food] = {}
@@ -176,6 +187,12 @@ class World:
             d = math.sqrt(rng.next()) * (R - 40)
             x = math.cos(a) * d
             y = math.sin(a) * d
+        pillar = inside(self.terrain.pillars, x, y, 4)
+        if pillar is not None:
+            dx, dy = x - pillar.x, y - pillar.y
+            d = math.hypot(dx, dy) or 1
+            x = pillar.x + ((dx or 1) / d) * (pillar.r + 8)
+            y = pillar.y + (dy / d) * (pillar.r + 8)
         if value is None:
             value = 3 if rng.next() < 0.08 else 2 if rng.next() < 0.3 else 1
         f = Food(
@@ -252,6 +269,11 @@ class World:
         self._emit({"type": "spawn", "id": s.id})
         return s
 
+    def _hazard_near(self, x: float, y: float, margin: float) -> bool:
+        """Near a hazard that a newborn serpent must not appear in."""
+        t = self.terrain
+        return any(inside(items, x, y, margin) is not None for items in (t.pillars, t.lava, t.whirlpools, t.portals))
+
     def _find_spawn_point(self) -> tuple[float, float]:
         best = (0.0, 0.0)
         best_score = math.inf
@@ -259,7 +281,7 @@ class World:
             a = self.rng.range(0, math.pi * 2)
             d = math.sqrt(self.rng.next()) * R * 0.78
             p = (math.cos(a) * d, math.sin(a) * d)
-            score = 0.0
+            score = 1e6 if self._hazard_near(p[0], p[1], 160) else 0.0
             for s in self.snakes:
                 if not s.alive:
                     continue
@@ -320,7 +342,7 @@ class World:
                     deaths[s] = hit
                 if k_dies and killer.shield_ticks <= 0 and killer not in deaths:
                     deaths[killer] = (s, "head")
-            elif cause == "wall" or not body_proof(s):
+            elif cause != "body" or not body_proof(s):
                 deaths[s] = hit
 
         for s in alive:
@@ -527,12 +549,17 @@ class World:
         max_turn *= 1 + upgrade_bonus(s.ups, "turn")
         d = wrap_angle(s.target_angle - s.angle)
         s.angle = wrap_angle(s.angle + max(-max_turn, min(max_turn, d)))
+        wp = inside(self.terrain.whirlpools, head[0], head[1])
+        if wp is not None:
+            swirl = TC["whirlpools"]["swirl"] * DT * (1 - math.hypot(head[0] - wp.x, head[1] - wp.y) / wp.r)
+            s.angle = wrap_angle(s.angle + swirl)
 
         dash = is_active(s, VIPER)
         s.boosting = not dash and s.boost_input and s.mass > S["boostMinMass"]
         speed = S["baseSpeed"] * (class_of(VIPER)["speedMult"] if dash else S["boostMultiplier"] if s.boosting else 1)
         dash_mut = MUTATIONS["kinds"][PHASE_DASH]["speedMult"] if s.mut_active == PHASE_DASH and s.mut_ticks > 0 else 1
-        step = speed * DT * (1 + upgrade_bonus(s.ups, "speed")) * dash_mut
+        thorn = TC["thorns"]["slow"] if inside(self.terrain.thorns, head[0], head[1]) is not None else 1
+        step = speed * DT * (1 + upgrade_bonus(s.ups, "speed")) * dash_mut * thorn
         s.trail.insert(0, [head[0] + math.cos(s.angle) * step, head[1] + math.sin(s.angle) * step])
         s.trail_len += step
 
@@ -555,6 +582,31 @@ class World:
                     colors[self.rng.int(0, len(colors) - 1)],
                 )
         self._trim_trail(s)
+        nx, ny = s.trail[0]
+        if s.shield_ticks <= 0 and inside(self.terrain.lava, nx, ny) is not None:
+            s.mass -= s.mass * TC["lava"]["burnPerSec"] * DT
+        if s.portal_cd > 0:
+            s.portal_cd -= 1
+        else:
+            gate = inside(self.terrain.portals, nx, ny)
+            if gate is not None:
+                self._warp(s, self.terrain.portals[gate.to])
+
+    def _warp(self, s: Snake, exit_gate: Disc) -> None:
+        """Portal jump: the serpent re-emerges from the linked gate, body laid out behind it."""
+        x0, y0 = s.trail[0]
+        out = exit_gate.r + radius_for(s.mass) + 12
+        ca, sa = math.cos(s.angle), math.sin(s.angle)
+        hx = exit_gate.x + ca * out
+        hy = exit_gate.y + sa * out
+        step = S["baseSpeed"] * DT
+        n = max(2, math.ceil(s.trail_len / step) + 1)
+        s.trail = [[hx - ca * step * i, hy - sa * step * i] for i in range(n)]
+        s.trail_len = (n - 1) * step
+        s.prev_x, s.prev_y = hx, hy
+        s.portal_cd = js_round(TC["portals"]["cooldown"] * TICK_RATE)
+        s.warp_tick = self.tick
+        self._emit({"type": "warp", "id": s.id, "x0": x0, "y0": y0, "x1": hx, "y1": hy})
 
     def _trim_trail(self, s: Snake) -> None:
         target = length_for(s.mass)
@@ -584,6 +636,10 @@ class World:
         r = radius_for(s.mass)
         if math.hypot(hx, hy) + r * 0.5 > R:
             return (None, "wall")
+        if inside(self.terrain.pillars, hx, hy, r * 0.5) is not None:
+            return (None, "pillar")
+        if s.mass <= TC["lava"]["lethalMass"] and inside(self.terrain.lava, hx, hy) is not None:
+            return (None, "lava")
         if phased(s):
             return None  # phased: passes through bodies
         result: tuple[Snake | None, Cause] | None = None

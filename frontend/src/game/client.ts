@@ -5,6 +5,8 @@ import { LocalSession } from './localSession'
 import { NetSession, type NetStatus } from './net/netSession'
 import { Scene, type Settings } from './render/scene'
 import type { RSnake } from './render/snakeView'
+import { BIOME_HINTS, BIOME_NAMES } from './sim/biomeHints'
+import { biomeIndex } from './sim/terrain'
 import { CONFIG, MUTATIONS, UPGRADES, classOf, lengthFor, stageFor, stageName, upgradeBonus } from './sim/config'
 import type { DeathCause, GameEvent } from './sim/world'
 
@@ -51,6 +53,8 @@ export interface HudState {
   inStorm: boolean
   /** a storm exists somewhere in the arena */
   storm: boolean
+  /** biome under your head */
+  biome: string
 }
 
 export interface DeathInfo {
@@ -104,6 +108,9 @@ export class GameClient {
   /** Predator Instinct timers (performance.now() ms) */
   private instinctUntil = 0
   private seenStorms = new Set<number>()
+  private lastBiome = -1
+  private prevBiome = -1
+  private biomeAt = 0
   private instinctReadyAt = 0
   private destroyed = false
   private lastKillerId: number | null = null
@@ -340,6 +347,19 @@ export class GameClient {
     }
 
     const me = s.player
+    if (me?.alive && this.mode === 'playing') {
+      const h = me.trail[0]
+      const b = biomeIndex(h.x, h.y)
+      const now = performance.now()
+      if (b !== this.lastBiome) {
+        // announce a new region, but not when hopping straight back across a border
+        const hop = b === this.prevBiome && now - this.biomeAt < 2500
+        if (this.lastBiome >= 0 && !hop) this.pushFeed(BIOME_HINTS[b])
+        this.prevBiome = this.lastBiome
+        this.lastBiome = b
+        this.biomeAt = now
+      }
+    } else this.lastBiome = -1
     const boosting = !!(me?.alive && me.boosting)
     if (boosting !== this.wasBoosting) {
       this.audio.boost(boosting)
@@ -413,6 +433,7 @@ export class GameClient {
         const k = MUTATIONS.kinds[e.kind]
         if (k) this.pushFeed(`Mutation: ${k.name}! Press F`)
       } else if (e.type === 'mutate' && me && e.id === me.id) this.audio.mutate(e.kind)
+      else if (e.type === 'warp' && me && e.id === me.id) this.audio.warp()
       else if (e.type === 'upgrade' && me && e.id === me.id) {
         this.audio.upgrade()
         const u = UPGRADES[e.up]
@@ -552,6 +573,7 @@ export class GameClient {
         return st.age >= CONFIG.storms.warmup * CONFIG.tickRate && Math.hypot(h.x - st.x, h.y - st.y) <= st.r
       }),
       storm: s.world.storms.length > 0,
+      biome: BIOME_NAMES[me?.alive ? biomeIndex(me.trail[0].x, me.trail[0].y) : 0],
       instinct: {
         ready: now >= this.instinctReadyAt ? 1 : 1 - (this.instinctReadyAt - now) / (CONFIG.instinct.cooldown * 1000),
         active: now < this.instinctUntil,

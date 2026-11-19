@@ -18,7 +18,7 @@ export function Hud({ h, onSettings, onAbility, onInstinct, onPick, onMutation }
   return (
     <>
       {alive && (
-        <div className="hud-stats" data-testid="hud">
+        <div className="hud-stats" data-testid="hud" data-biome={h.biome}>
           <div className="hud-card">
             <div className="stage-badge">
               <div className="stage-num">{h.stage}</div>

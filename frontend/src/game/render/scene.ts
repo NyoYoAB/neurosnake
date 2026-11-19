@@ -1,6 +1,7 @@
 import { Application, Container, Graphics, Sprite, TilingSprite } from 'pixi.js'
 import { CLASS_COLORS, CONFIG, ENERGY_BURST, MUTATIONS, STORM, STORMS, classOf, radiusFor } from '../sim/config'
 import { Rng } from '../sim/rng'
+import { TERRAIN } from '../sim/terrain'
 import { SKINS } from '../sim/skins'
 import { FOOD_CRYSTAL, FOOD_FRAGMENT, type Food, type GameEvent, type Storm } from '../sim/world'
 import { BIOMES, biomeAt } from './biomes'
@@ -59,6 +60,8 @@ export class Scene {
   private minimap = new Graphics()
   private instinctWorld = new Graphics()
   private stormLayer = new Graphics()
+  private terrainStatic = new Graphics()
+  private terrainAnim = new Graphics()
   private bolts: { pts: number[]; life: number; col: number }[] = []
   private instinctHud = new Graphics()
   private moteLayer!: Container
@@ -83,7 +86,7 @@ export class Scene {
     this.buildNebula()
     this.buildDecor()
     this.drawBoundary()
-    this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.stormLayer, this.foodLayer, this.snakeLayer, this.particles.layer, this.instinctWorld)
+    this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.terrainStatic, this.terrainAnim, this.stormLayer, this.foodLayer, this.snakeLayer, this.particles.layer, this.instinctWorld)
     const moteLayer = (this.moteLayer = new Container())
     moteLayer.blendMode = 'add'
     const rng = new Rng(99)
@@ -94,6 +97,7 @@ export class Scene {
       this.motes.push({ s, x: rng.next(), y: rng.next(), z: 0.2 + rng.next() * 0.6 })
     }
     this.hud.addChild(this.instinctHud, this.minimap)
+    this.buildTerrain()
     app.stage.addChild(this.floor, this.world, moteLayer, this.hud)
   }
 
@@ -211,6 +215,15 @@ export class Scene {
           const col = CLASS_COLORS[e.cls] ?? 0xffffff
           this.particles.shockwave(p.x, p.y, col, e.cls === STORM ? classOf(STORM).surgeRadius! / 1.6 : 40)
           if (this.settings.quality > 0) this.particles.burst(p.x, p.y, 24, [col, 0xffffff], 220, 3, 0.6)
+        }
+      } else if (e.type === 'warp') {
+        for (const [x, y, col] of [
+          [e.x0, e.y0, 0xffd27a],
+          [e.x1, e.y1, 0x9b6bff],
+        ] as const) {
+          if (!this.isVisible(x, y, 300)) continue
+          this.particles.shockwave(x, y, col, 60)
+          if (this.settings.quality > 0) this.particles.burst(x, y, 26, [col, 0xffffff], 240, 3, 0.6)
         }
       } else if (e.type === 'mutate') {
         if (this.isVisible(e.x, e.y, 400)) {
@@ -332,6 +345,7 @@ export class Scene {
         sp.tint = f.color
       }
     })
+    this.drawTerrain()
     this.drawStorms(st.storms ?? [], dt)
     for (let i = fi; i < this.foodSprites.length; i++) this.foodSprites[i].visible = false
 
@@ -467,6 +481,96 @@ export class Scene {
     })
   }
 
+  /** Static terrain art, drawn once: crystal pillars, thornbrakes, lava crust, whirlpool basins. */
+  private buildTerrain(): void {
+    const g = this.terrainStatic
+    const rng = new Rng(7)
+    for (const t of TERRAIN.thorns) {
+      g.circle(t.x, t.y, t.r).fill({ color: 0x0d3b24, alpha: 0.55 })
+      const n = Math.round(t.r / 9)
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + rng.range(-0.1, 0.1)
+        const r0 = t.r * rng.range(0.75, 0.95), r1 = t.r + rng.range(6, 18)
+        g.moveTo(t.x + Math.cos(a - 0.08) * r0, t.y + Math.sin(a - 0.08) * r0)
+          .lineTo(t.x + Math.cos(a) * r1, t.y + Math.sin(a) * r1)
+          .lineTo(t.x + Math.cos(a + 0.08) * r0, t.y + Math.sin(a + 0.08) * r0)
+          .closePath()
+          .fill({ color: 0x2bd98a, alpha: 0.6 })
+      }
+      for (let i = 0; i < n / 2; i++) {
+        const a = rng.range(0, Math.PI * 2), d = rng.range(0, t.r * 0.7)
+        g.circle(t.x + Math.cos(a) * d, t.y + Math.sin(a) * d, rng.range(2, 5)).fill({ color: 0xb6ff5c, alpha: 0.35 })
+      }
+    }
+    for (const l of TERRAIN.lava) {
+      g.circle(l.x, l.y, l.r + 14).fill({ color: 0x2a0a05, alpha: 0.9 })
+      g.circle(l.x, l.y, l.r).fill({ color: 0x8a1e06, alpha: 0.95 })
+    }
+    for (const w of TERRAIN.whirlpools) {
+      g.circle(w.x, w.y, w.r).fill({ color: 0x06204f, alpha: 0.5 })
+      g.circle(w.x, w.y, w.r).stroke({ width: 3, color: 0x1ff0d0, alpha: 0.25 })
+    }
+    for (const p of TERRAIN.pillars) {
+      g.circle(p.x, p.y, p.r * 1.5).fill({ color: 0x5ce1ff, alpha: 0.07 })
+      const n = 6 + rng.int(0, 2)
+      const pts: number[] = []
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + rng.range(-0.2, 0.2)
+        const r = p.r * rng.range(0.85, 1.12)
+        pts.push(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r)
+      }
+      g.poly(pts).fill({ color: 0x1d5f8a, alpha: 0.95 }).stroke({ width: 3, color: 0x9ff0ff, alpha: 0.85 })
+      const inner = pts.map((v, i) => (i % 2 === 0 ? p.x + (v - p.x) * 0.55 : p.y + (v - p.y) * 0.55))
+      g.poly(inner).fill({ color: 0x8fe8ff, alpha: 0.45 })
+      g.moveTo(pts[0], pts[1]).lineTo(p.x, p.y).lineTo(pts[4], pts[5]).stroke({ width: 1.5, color: 0xd29bff, alpha: 0.6 })
+    }
+  }
+
+  /** Animated terrain (only what is on screen): molten lava, swirling water, spinning gates. */
+  private drawTerrain(): void {
+    const g = this.terrainAnim
+    g.clear()
+    const t = this.time
+    const z = this.cam.zoom
+    for (const l of TERRAIN.lava) {
+      if (!this.isVisible(l.x, l.y, l.r)) continue
+      g.circle(l.x, l.y, l.r * (0.72 + 0.05 * Math.sin(t * 1.7 + l.x))).fill({ color: 0xff5a2c, alpha: 0.75 })
+      g.circle(l.x, l.y, l.r * (0.4 + 0.06 * Math.sin(t * 2.3 + l.y))).fill({ color: 0xffc23c, alpha: 0.7 })
+      for (let i = 0; i < 4; i++) {
+        const a = t * 0.4 + i * 1.7 + l.x
+        const d = l.r * (0.3 + 0.35 * ((Math.sin(t * 0.9 + i * 2.1) + 1) / 2))
+        g.circle(l.x + Math.cos(a) * d, l.y + Math.sin(a) * d, 4 + 3 * Math.sin(t * 3 + i)).fill({ color: 0xfff0a0, alpha: 0.6 })
+      }
+    }
+    for (const w of TERRAIN.whirlpools) {
+      if (!this.isVisible(w.x, w.y, w.r)) continue
+      for (let arm = 0; arm < 3; arm++) {
+        const a0 = t * 1.2 + (arm * Math.PI * 2) / 3
+        g.moveTo(w.x + Math.cos(a0) * w.r * 0.15, w.y + Math.sin(a0) * w.r * 0.15)
+        for (let k = 1; k <= 12; k++) {
+          const f = k / 12
+          const a = a0 + f * 2.6
+          g.lineTo(w.x + Math.cos(a) * w.r * (0.15 + f * 0.8), w.y + Math.sin(a) * w.r * (0.15 + f * 0.8))
+        }
+        g.stroke({ width: 4 / Math.max(z, 0.5), color: 0x1ff0d0, alpha: 0.35 })
+      }
+    }
+    TERRAIN.portals.forEach((p, i) => {
+      if (!this.isVisible(p.x, p.y, p.r * 2)) return
+      const col = i % 2 === 0 ? 0xffd27a : 0x9b6bff
+      g.circle(p.x, p.y, p.r * 1.25).fill({ color: col, alpha: 0.12 })
+      g.circle(p.x, p.y, p.r * 0.8).fill({ color: 0x05060f, alpha: 0.85 })
+      for (let k = 0; k < 3; k++) {
+        const a = t * (1.5 + k * 0.6) * (k % 2 ? -1 : 1) + k
+        const rr = p.r * (0.85 + k * 0.14)
+        g.moveTo(p.x + Math.cos(a) * rr, p.y + Math.sin(a) * rr)
+          .arc(p.x, p.y, rr, a, a + 2.2)
+          .stroke({ width: 4, color: col, alpha: 0.8 - k * 0.2 })
+      }
+      g.circle(p.x, p.y, p.r * 0.35 * (1 + 0.15 * Math.sin(t * 5))).fill({ color: 0xffffff, alpha: 0.5 })
+    })
+  }
+
   /** Energy storms: a churning violet field with rotating rings and lightning. */
   private drawStorms(storms: Storm[], dt: number): void {
     const g = this.stormLayer
@@ -528,6 +632,10 @@ export class Scene {
     }
     g.circle(cx, cy, size / 2 * 0.28).fill({ color: BIOMES[0].color, alpha: 0.2 })
     g.circle(cx, cy, size / 2).stroke({ width: 1.5, color: 0xff5c9a, alpha: 0.7 })
+    for (const p of TERRAIN.pillars) g.circle(cx + p.x * k, cy + p.y * k, 1.2).fill({ color: 0x9ff0ff, alpha: 0.8 })
+    for (const l of TERRAIN.lava) g.circle(cx + l.x * k, cy + l.y * k, Math.max(1.5, l.r * k)).fill({ color: 0xff5a2c, alpha: 0.7 })
+    for (const w of TERRAIN.whirlpools) g.circle(cx + w.x * k, cy + w.y * k, Math.max(1.5, w.r * k)).stroke({ width: 1, color: 0x1ff0d0, alpha: 0.7 })
+    TERRAIN.portals.forEach((p, i) => g.circle(cx + p.x * k, cy + p.y * k, 2).fill({ color: i % 2 === 0 ? 0xffd27a : 0x9b6bff }))
     for (const s of st.storms ?? []) {
       g.circle(cx + s.x * k, cy + s.y * k, s.r * k).fill({ color: 0x7a3cff, alpha: 0.35 }).stroke({ width: 1, color: 0x8ff7ff, alpha: 0.8 })
     }

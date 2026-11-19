@@ -37,6 +37,10 @@ export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu }:
       <>You struck the edge of the arena</>
     ) : info.cause === 'left' ? (
       <>Your connection timed out</>
+    ) : info.cause === 'pillar' ? (
+      <>You shattered against a crystal pillar</>
+    ) : info.cause === 'lava' ? (
+      <>You were consumed by lava</>
     ) : info.killerName ? (
       <>
         Devoured by <b>{info.killerName}</b>
@@ -51,7 +55,7 @@ export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu }:
   return (
     <div className="death" data-testid="death-screen">
       <div className="panel">
-        <h1>EATEN</h1>
+        <h1>{info.cause === 'wall' || info.cause === 'pillar' ? 'SHATTERED' : info.cause === 'lava' ? 'BURNED' : info.cause === 'left' ? 'DISCONNECTED' : 'EATEN'}</h1>
         <p className="by">{how}</p>
         {info.newBest && <div className="newbest">NEW PERSONAL BEST</div>}
         <div className="death-grid">

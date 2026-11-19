@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { CONFIG, DT, UPGRADES, lengthFor } from './config'
 import { World, type Snake } from './world'
+import { NO_TERRAIN } from './terrain'
 
 function emptyWorld(): World {
   const w = new World(5)
+  w.terrain = NO_TERRAIN
   for (const f of [...w.food.values()]) w.removeFood(f)
   return w
 }

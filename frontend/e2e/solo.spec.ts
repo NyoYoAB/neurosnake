@@ -255,3 +255,50 @@ test('energy storm warning and a mutation unleashed with F', async ({ page, isMo
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   expect(await page.evaluate(() => (window as any).__neurosnake.session.player.mut)).toBe(-1)
 })
+
+test('biome terrain: a portal jump, the region toast and a lava death', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'scripted placement')
+  await page.goto('/')
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  // head straight into the inner gate east of the core; it links to the far west (Volcanic Rift)
+  const box = page.viewportSize()!
+  await page.mouse.move(box.width - 20, box.height / 2)
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c = (window as any).__neurosnake
+    // record every toast: bot kill messages can push it out of the 5-line feed under load
+    const seen: string[] = ((window as any).__toasts = [])
+    const push = c.pushFeed.bind(c)
+    c.pushFeed = (text: string) => (seen.push(text), push(text))
+    const s = c.session
+    const me = s.player
+    const gate = s.world.terrain.portals[0]
+    const x = gate.x - gate.r - 6
+    me.trail = Array.from({ length: 30 }, (_, i) => ({ x: x - i * 4, y: gate.y }))
+    me.trailLen = 116
+    me.prevX = x
+    me.prevY = gate.y
+    me.angle = me.targetAngle = 0
+    me.shieldTicks = 100000
+  })
+  await expect.poll(() => page.evaluate(() => (window as any).__neurosnake.session.player.warpTick)).toBeGreaterThanOrEqual(0) // eslint-disable-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.trail[0].x)).toBeLessThan(-2000) // eslint-disable-line @typescript-eslint/no-explicit-any
+  await expect.poll(() => page.evaluate(() => (window as any).__toasts.join('|'))).toContain('Volcanic Rift') // eslint-disable-line @typescript-eslint/no-explicit-any
+  await expect(page.getByTestId('hud')).toHaveAttribute('data-biome', 'Volcanic Rift')
+
+  // a hatchling that wanders into lava does not come back
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const s = (window as any).__neurosnake.session
+    const me = s.player
+    const l = s.world.terrain.lava[0]
+    me.trail = Array.from({ length: 30 }, (_, i) => ({ x: l.x - i * 4, y: l.y }))
+    me.prevX = l.x
+    me.prevY = l.y
+    me.mass = 12
+    me.shieldTicks = 0
+  })
+  await expect(page.getByText('BURNED')).toBeVisible()
+  await expect(page.getByText('You were consumed by lava')).toBeVisible()
+})

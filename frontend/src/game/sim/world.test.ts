@@ -3,9 +3,11 @@ import { botThink, makeBrain } from './bots'
 import { CONFIG, DT, lengthFor, radiusFor, stageFor } from './config'
 import { Rng } from './rng'
 import { World, type Snake } from './world'
+import { NO_TERRAIN } from './terrain'
 
 function emptyWorld(seed = 1): World {
   const w = new World(seed)
+  w.terrain = NO_TERRAIN
   for (const f of [...w.food.values()]) w.removeFood(f)
   return w
 }
