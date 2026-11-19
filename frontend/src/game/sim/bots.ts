@@ -1,4 +1,4 @@
-import { CONFIG, PHANTOM, STORM, TITAN, VENOM, VIPER, classOf, radiusFor } from './config'
+import { CONFIG, ENERGY_BURST, MUTATIONS, PHANTOM, PHASE_DASH, REINFORCED, STORM, TITAN, VENOM, VIPER, classOf, radiusFor } from './config'
 import { Rng, wrapAngle } from './rng'
 import type { Snake, World } from './world'
 
@@ -103,6 +103,15 @@ export function botThink(world: World, me: Snake, brain: BotBrain): void {
     const toCenter = Math.atan2(-h.y, -h.x)
     goal = Math.hypot(h.x, h.y) > R * 0.7 ? toCenter : brain.wander
   }
+  // small serpents flee energy storms; bigger ones dive in for the crystals
+  if (me.mass < STORM_BRAVE) {
+    for (const st of world.storms) {
+      if (Math.hypot(h.x - st.x, h.y - st.y) < st.r + 140) {
+        goal = Math.atan2(h.y - st.y, h.x - st.x)
+        break
+      }
+    }
+  }
   brain.goalAngle = goal
 
   // --- pick safest heading near the goal ---
@@ -145,4 +154,15 @@ export function botThink(world: World, me: Snake, brain: BotBrain): void {
       me.abilityInput = world.snakes.some((o) => o.alive && o !== me && Math.hypot(o.trail[0].x - h.x, o.trail[0].y - h.y) < vr * 0.8)
     }
   }
+
+  // --- held mutation: use it when it matters ---
+  if (me.mut === PHASE_DASH) me.mutInput = currentDanger > 1.5
+  else if (me.mut === REINFORCED) me.mutInput = currentDanger > 1.0
+  else if (me.mut === ENERGY_BURST) {
+    const br = MUTATIONS.kinds[ENERGY_BURST].radius * 0.7
+    me.mutInput = world.snakes.some((o) => o.alive && o !== me && o.mass > 40 && Math.hypot(o.trail[0].x - h.x, o.trail[0].y - h.y) < br)
+  }
 }
+
+/** bots at least this heavy are not afraid of storms */
+const STORM_BRAVE = 90

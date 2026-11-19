@@ -189,5 +189,76 @@
     "range": 1600,
     "threat": 1.15,
     "prey": 0.8
+  },
+  "storms": {
+    "firstDelay": [
+      40,
+      70
+    ],
+    "interval": [
+      45,
+      80
+    ],
+    "duration": 30,
+    "warmup": 3,
+    "fade": 2,
+    "radius": [
+      420,
+      620
+    ],
+    "drift": 22,
+    "drainPerSec": 0.035,
+    "foodPerTick": 1,
+    "foodCap": 140,
+    "foodValue": [
+      3,
+      6
+    ],
+    "colors": [
+      9435135,
+      13081599,
+      16777215
+    ]
+  },
+  "mutations": {
+    "fragments": 6,
+    "spawnChance": 0.02,
+    "inStormChance": 0.5,
+    "fragmentValue": 2,
+    "fragmentRadius": 11,
+    "color": 16773800,
+    "hold": 30,
+    "kinds": [
+      {
+        "id": 0,
+        "key": "phase",
+        "name": "Phase Dash",
+        "desc": "1.6 s of speed ×1.8 while passing through bodies",
+        "duration": 1.6,
+        "speedMult": 1.8,
+        "radius": 0,
+        "ratio": 0
+      },
+      {
+        "id": 1,
+        "key": "scales",
+        "name": "Reinforced Scales",
+        "desc": "5 s immune to body crashes",
+        "duration": 5,
+        "speedMult": 1,
+        "radius": 0,
+        "ratio": 0
+      },
+      {
+        "id": 2,
+        "key": "burst",
+        "name": "Energy Burst",
+        "desc": "Blasts 12% of the mass off every rival within 260 units",
+        "duration": 0,
+        "speedMult": 1,
+        "radius": 260,
+        "ratio": 0.12
+      }
+    ]
   }
 }

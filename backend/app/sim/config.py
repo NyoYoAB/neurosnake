@@ -78,3 +78,9 @@ def upgrade_bonus(ups: list[int], effect: str) -> float:
         if u["effect"] == effect:
             b += ups[u["id"]] * u["amount"]
     return b
+
+
+#: energy storms and rare mutations (mirrors STORMS / MUTATIONS in config.ts)
+STORMS: dict[str, Any] = CONFIG["storms"]
+MUTATIONS: dict[str, Any] = CONFIG["mutations"]
+PHASE_DASH, REINFORCED, ENERGY_BURST = 0, 1, 2

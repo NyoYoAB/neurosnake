@@ -140,6 +140,32 @@ export class Audio {
     ;[0, 4, 7, 12].forEach((n, i) => this.tone(523 * Math.pow(2, n / 12), 0.25, 'sine', 0.06, undefined, i * 0.05))
   }
 
+  /** a mutation fragment was collected */
+  fragment(): void {
+    if (!this.ctx) return
+    this.tone(880, 0.3, 'sine', 0.06, 1760)
+    this.tone(1320, 0.3, 'triangle', 0.04, undefined, 0.08)
+  }
+
+  /** a mutation was unleashed */
+  mutate(kind: number): void {
+    if (!this.ctx) return
+    if (kind === 2) {
+      this.noise(0.5, 0.14, 500, 0.8)
+      this.tone(90, 0.6, 'sawtooth', 0.08, 40)
+    } else if (kind === 1) {
+      this.tone(196, 0.4, 'square', 0.05)
+      this.tone(392, 0.4, 'triangle', 0.05)
+    } else this.tone(330, 0.35, 'sine', 0.07, 1320)
+  }
+
+  /** a storm is forming */
+  storm(): void {
+    if (!this.ctx) return
+    this.noise(1.6, 0.05, 220, 0.6)
+    this.tone(55, 1.4, 'sine', 0.08, 45)
+  }
+
   evolve(): void {
     if (!this.ctx) return
     const notes = [0, 7, 12, 16, 19, 24]

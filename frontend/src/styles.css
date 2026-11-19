@@ -278,3 +278,19 @@ input[type='range'] { accent-color: var(--aurora); width: 140px; }
   .evo-card small { font-size: 10.5px; }
   .evo-owned { top: 168px; left: 10px; }
 }
+
+/* ---------- mutations & energy storms ---------- */
+.mutation-btn { position: fixed; left: calc(50% - 150px); bottom: 46px; width: 92px; height: 64px; border-radius: 16px; border: 1px solid rgba(255, 242, 168, .6); display: grid; place-content: center; gap: 2px; text-align: center; background: rgba(20, 16, 40, .8); color: #fff2a8; touch-action: none; box-shadow: 0 0 22px rgba(255, 242, 168, .35); animation: mutGlow .7s ease-in-out infinite alternate; overflow: hidden; }
+.mutation-btn .ring { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--p) * 100%); background: #fff2a8; pointer-events: none; }
+.mutation-btn b { font-family: var(--display); font-size: 11px; letter-spacing: .03em; line-height: 1.1; max-width: 84px; }
+.mutation-btn small { font-size: 10px; color: var(--muted); }
+.mutation-btn .kbd { font-size: 9px; padding: 0 4px; }
+@keyframes mutGlow { to { box-shadow: 0 0 34px rgba(255, 242, 168, .6); } }
+.mutating { position: fixed; left: 50%; bottom: 158px; transform: translateX(-50%); font-family: var(--display); font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: #fff2a8; text-shadow: 0 0 12px rgba(255, 242, 168, .8); pointer-events: none; }
+.storm-warn { position: fixed; left: 50%; top: 132px; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #8ff7ff; background: rgba(43, 15, 85, .75); border: 1px solid rgba(143, 247, 255, .5); animation: stormPulse .6s ease-in-out infinite alternate; pointer-events: none; }
+@keyframes stormPulse { to { box-shadow: 0 0 20px rgba(143, 247, 255, .45); } }
+@media (pointer: fine) { .mutation-btn { left: calc(50% - 146px); bottom: 44px; } }
+@media (max-width: 640px) {
+  .mutation-btn { left: auto; right: calc(118px + env(safe-area-inset-right, 0px)); bottom: calc(380px + env(safe-area-inset-bottom, 0px)); width: 84px; }
+  .storm-warn { top: 200px; }
+}

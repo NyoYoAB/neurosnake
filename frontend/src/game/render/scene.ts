@@ -1,8 +1,8 @@
 import { Application, Container, Graphics, Sprite, TilingSprite } from 'pixi.js'
-import { CLASS_COLORS, CONFIG, STORM, classOf, radiusFor } from '../sim/config'
+import { CLASS_COLORS, CONFIG, ENERGY_BURST, MUTATIONS, STORM, STORMS, classOf, radiusFor } from '../sim/config'
 import { Rng } from '../sim/rng'
 import { SKINS } from '../sim/skins'
-import type { Food, GameEvent } from '../sim/world'
+import { FOOD_CRYSTAL, FOOD_FRAGMENT, type Food, type GameEvent, type Storm } from '../sim/world'
 import { BIOMES, biomeAt } from './biomes'
 import { lerpColor, shade } from './color'
 import { Particles } from './particles'
@@ -25,6 +25,7 @@ export interface FrameState {
   highlight?: Set<number>
   /** Predator Instinct strength 0..1 (0 = off) */
   instinct?: number
+  storms?: Storm[]
 }
 
 export interface Settings {
@@ -57,6 +58,8 @@ export class Scene {
   private motes: { s: Sprite; x: number; y: number; z: number }[] = []
   private minimap = new Graphics()
   private instinctWorld = new Graphics()
+  private stormLayer = new Graphics()
+  private bolts: { pts: number[]; life: number; col: number }[] = []
   private instinctHud = new Graphics()
   private moteLayer!: Container
   private boundary = new Graphics()
@@ -80,7 +83,7 @@ export class Scene {
     this.buildNebula()
     this.buildDecor()
     this.drawBoundary()
-    this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.foodLayer, this.snakeLayer, this.particles.layer, this.instinctWorld)
+    this.world.addChild(this.nebula, this.decorLayer, this.boundary, this.stormLayer, this.foodLayer, this.snakeLayer, this.particles.layer, this.instinctWorld)
     const moteLayer = (this.moteLayer = new Container())
     moteLayer.blendMode = 'add'
     const rng = new Rng(99)
@@ -209,6 +212,16 @@ export class Scene {
           this.particles.shockwave(p.x, p.y, col, e.cls === STORM ? classOf(STORM).surgeRadius! / 1.6 : 40)
           if (this.settings.quality > 0) this.particles.burst(p.x, p.y, 24, [col, 0xffffff], 220, 3, 0.6)
         }
+      } else if (e.type === 'mutate') {
+        if (this.isVisible(e.x, e.y, 400)) {
+          const big = e.kind === ENERGY_BURST
+          this.particles.shockwave(e.x, e.y, big ? 0xfff2a8 : 0xffffff, big ? MUTATIONS.kinds[ENERGY_BURST].radius / 1.6 : 50)
+          if (this.settings.quality > 0) this.particles.burst(e.x, e.y, big ? 40 : 20, [0xfff2a8, 0xffffff, 0xc79bff], big ? 380 : 200, 3, 0.7)
+          if (big) this.cam.shake = Math.max(this.cam.shake, 10)
+        }
+      } else if (e.type === 'mutation') {
+        const p = this.headPos.get(e.id)
+        if (p && this.isVisible(p.x, p.y, 200)) this.particles.burst(p.x, p.y, 14, [0xfff2a8, 0xffffff], 140, 2.5, 0.6)
       } else if (e.type === 'upgrade') {
         const p = this.headPos.get(e.id)
         if (p && this.isVisible(p.x, p.y, 200)) this.particles.burst(p.x, p.y, 18, [0xffd76a, 0xffffff], 160, 2.5, 0.7)
@@ -306,9 +319,20 @@ export class Scene {
       const pulse = 1 + 0.18 * Math.sin(t * 4 + f.id * 1.7)
       sp.x = f.x + Math.sin(t * 1.5 + f.id) * 1.5
       sp.y = f.y + Math.cos(t * 1.3 + f.id) * 1.5
-      sp.scale.set(((f.r * 4.2) / 64) * pulse * age)
-      sp.tint = f.color
+      if (f.kind === FOOD_FRAGMENT) {
+        // rare mutation fragment: big, bright, throbbing
+        const throb = 1 + 0.35 * Math.sin(t * 7 + f.id)
+        sp.scale.set(((f.r * 5.5) / 64) * throb * age)
+        sp.tint = (Math.floor(t * 6 + f.id) & 1) === 0 ? f.color : 0xffffff
+      } else if (f.kind === FOOD_CRYSTAL) {
+        sp.scale.set(((f.r * 4.6) / 64) * (1 + 0.25 * Math.sin(t * 9 + f.id * 2.3)) * age)
+        sp.tint = f.color
+      } else {
+        sp.scale.set(((f.r * 4.2) / 64) * pulse * age)
+        sp.tint = f.color
+      }
     })
+    this.drawStorms(st.storms ?? [], dt)
     for (let i = fi; i < this.foodSprites.length; i++) this.foodSprites[i].visible = false
 
     // ---- snakes ----
@@ -443,6 +467,52 @@ export class Scene {
     })
   }
 
+  /** Energy storms: a churning violet field with rotating rings and lightning. */
+  private drawStorms(storms: Storm[], dt: number): void {
+    const g = this.stormLayer
+    g.clear()
+    const T = CONFIG.tickRate
+    const t = this.time
+    const z = this.cam.zoom
+    for (const b of this.bolts) b.life -= dt
+    this.bolts = this.bolts.filter((b) => b.life > 0)
+    for (const st of storms) {
+      if (!this.isVisible(st.x, st.y, st.r + 40)) continue
+      const warm = STORMS.warmup * T
+      const k = st.age < warm ? st.age / warm : Math.max(0, Math.min(1, (st.life - st.age) / (STORMS.fade * T)))
+      const live = st.age >= warm && st.age <= st.life - STORMS.fade * T
+      g.circle(st.x, st.y, st.r).fill({ color: 0x2b0f55, alpha: 0.22 * k })
+      g.circle(st.x, st.y, st.r * 0.62).fill({ color: 0x5a1fa0, alpha: 0.1 * k })
+      g.circle(st.x, st.y, st.r).stroke({ width: (live ? 5 : 2) / z, color: live ? 0x8ff7ff : 0xc79bff, alpha: (live ? 0.75 : 0.45 + 0.3 * Math.sin(t * 10)) * k })
+      for (let i = 0; i < 3; i++) {
+        const rr = st.r * (0.35 + i * 0.22)
+        const a0 = t * (0.6 + i * 0.35) * (i % 2 ? -1 : 1) + i * 2
+        g.arc(st.x, st.y, rr, a0, a0 + 1.6).stroke({ width: 3 / z, color: 0xc79bff, alpha: 0.35 * k })
+        g.moveTo(st.x + Math.cos(a0 + Math.PI) * rr, st.y + Math.sin(a0 + Math.PI) * rr)
+        g.arc(st.x, st.y, rr, a0 + Math.PI, a0 + Math.PI + 1.1).stroke({ width: 2 / z, color: 0x8ff7ff, alpha: 0.3 * k })
+      }
+      // lightning (cosmetic only, so Math.random is fine here)
+      if (live && this.settings.quality > 0 && Math.random() < dt * 4) {
+        const a = Math.random() * Math.PI * 2
+        let x = st.x + Math.cos(a) * st.r * Math.random() * 0.8
+        let y = st.y + Math.sin(a) * st.r * Math.random() * 0.8
+        const pts = [x, y]
+        const dir = Math.random() * Math.PI * 2
+        for (let j = 0; j < 6; j++) {
+          x += Math.cos(dir + (Math.random() - 0.5) * 1.6) * st.r * 0.08
+          y += Math.sin(dir + (Math.random() - 0.5) * 1.6) * st.r * 0.08
+          pts.push(x, y)
+        }
+        this.bolts.push({ pts, life: 0.18, col: Math.random() < 0.5 ? 0xffffff : 0x8ff7ff })
+      }
+    }
+    for (const b of this.bolts) {
+      g.moveTo(b.pts[0], b.pts[1])
+      for (let j = 2; j < b.pts.length; j += 2) g.lineTo(b.pts[j], b.pts[j + 1])
+      g.stroke({ width: 3 / z, color: b.col, alpha: Math.min(1, b.life / 0.1) })
+    }
+  }
+
   private drawMinimap(st: FrameState, sw: number, sh: number): void {
     const g = this.minimap
     const size = Math.min(150, Math.max(96, Math.min(sw, sh) * 0.2))
@@ -458,6 +528,9 @@ export class Scene {
     }
     g.circle(cx, cy, size / 2 * 0.28).fill({ color: BIOMES[0].color, alpha: 0.2 })
     g.circle(cx, cy, size / 2).stroke({ width: 1.5, color: 0xff5c9a, alpha: 0.7 })
+    for (const s of st.storms ?? []) {
+      g.circle(cx + s.x * k, cy + s.y * k, s.r * k).fill({ color: 0x7a3cff, alpha: 0.35 }).stroke({ width: 1, color: 0x8ff7ff, alpha: 0.8 })
+    }
     const top = [...st.snakes].filter((s) => s.alive).sort((a, b) => b.mass - a.mass).slice(0, 10)
     for (const s of top) {
       const h = s.trail[0]

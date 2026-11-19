@@ -10,9 +10,10 @@ interface HudProps {
   onAbility: () => void
   onInstinct: () => void
   onPick: (i: number) => void
+  onMutation: () => void
 }
 
-export function Hud({ h, onSettings, onAbility, onInstinct, onPick }: HudProps) {
+export function Hud({ h, onSettings, onAbility, onInstinct, onPick, onMutation }: HudProps) {
   const alive = h.mode === 'playing'
   return (
     <>
@@ -87,7 +88,7 @@ export function Hud({ h, onSettings, onAbility, onInstinct, onPick }: HudProps) 
         </button>
       )}
 
-      <div className="feed" aria-live="polite">
+      <div className="feed" aria-live="polite" data-testid="feed">
         {h.feed.map((f) => (
           <div key={f.id} className={f.text.startsWith('You') ? 'mine' : ''}>
             {f.text}
@@ -150,6 +151,36 @@ export function Hud({ h, onSettings, onAbility, onInstinct, onPick }: HudProps) 
           <span className="ring" />
           <b>{h.instinct.ready >= 1 || h.instinct.active ? 'Instinct' : h.instinct.seconds + 's'}</b>
         </button>
+      )}
+      {alive && h.mutation && (
+        <button
+          className="mutation-btn"
+          style={{ ['--p' as string]: String(h.mutation.ready) }}
+          data-testid="mutation-btn"
+          title={h.mutation.desc}
+          aria-label={'Unleash ' + h.mutation.name}
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            e.preventDefault()
+            onMutation()
+          }}
+        >
+          <span className="ring" />
+          <b>{h.mutation.name}</b>
+          <small>
+            <span className="kbd">F</span> {h.mutation.seconds}s
+          </small>
+        </button>
+      )}
+      {alive && h.mutating && (
+        <div className="mutating" data-testid="mutating">
+          {h.mutating}
+        </div>
+      )}
+      {alive && h.inStorm && (
+        <div className="storm-warn" data-testid="storm-warn" role="status">
+          Energy storm: draining mass
+        </div>
       )}
       {alive && h.offer.length > 0 && (
         <div className="evo-offer" data-testid="evo-offer" role="dialog" aria-label="Choose an evolution">

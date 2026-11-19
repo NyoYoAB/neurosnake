@@ -1,4 +1,4 @@
-import { CONFIG, DT, PHANTOM, STORM, TITAN, UPGRADES, VENOM, VIPER, classOf, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor, upgradeBonus } from './config'
+import { CONFIG, DT, ENERGY_BURST, MUTATIONS, PHANTOM, PHASE_DASH, REINFORCED, STORM, STORMS, TITAN, UPGRADES, VENOM, VIPER, classOf, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor, upgradeBonus } from './config'
 import { Rng, wrapAngle } from './rng'
 import { IdGrid, SpatialHash } from './spatial'
 import { SKINS } from './skins'
@@ -17,6 +17,24 @@ export interface Food {
   color: number
   /** spawn tick, used for the pop-in animation */
   born: number
+  /** 0 plain, 1 mutation fragment, 2 storm crystal */
+  kind: number
+}
+
+export const FOOD_PLAIN = 0
+export const FOOD_FRAGMENT = 1
+export const FOOD_CRYSTAL = 2
+
+/** a drifting energy storm: drains mass inside but keeps spawning rich crystals */
+export interface Storm {
+  id: number
+  x: number
+  y: number
+  vx: number
+  vy: number
+  r: number
+  age: number
+  life: number
 }
 
 export interface SnakeStats {
@@ -65,6 +83,14 @@ export interface Snake {
   peakStage: number
   /** set by the controller: index into offer, -1 for none; consumed every tick */
   pickInput: number
+  /** held mutation kind (-1 none) and ticks left to use it */
+  mut: number
+  mutHold: number
+  /** running mutation effect (-1 none) and its ticks left */
+  mutActive: number
+  mutTicks: number
+  /** set by the controller: use the held mutation; consumed every tick */
+  mutInput: boolean
   dropAcc: number
   stats: SnakeStats
 }
@@ -90,6 +116,8 @@ export type GameEvent =
   | { type: 'spawn'; id: number }
   | { type: 'ability'; id: number; cls: number }
   | { type: 'upgrade'; id: number; up: number }
+  | { type: 'mutation'; id: number; kind: number }
+  | { type: 'mutate'; id: number; kind: number; x: number; y: number }
 
 const S = CONFIG.snake
 const F = CONFIG.food
@@ -115,14 +143,24 @@ export class World {
   bodyHash = new SpatialHash<BodyRef>(CONFIG.spatialCell)
   private refPool: BodyRef[] = []
   private nextId = 1
+  storms: Storm[] = []
+  /** tick at which the next storm forms */
+  nextStormTick: number
+  private fragments = 0
+  private crystals = 0
 
-  constructor(seed = 1337) {
+  /** plain food kept in the arena (0 in tests that place food by hand) */
+  readonly foodTarget: number
+
+  constructor(seed = 1337, foodTarget: number = F.target) {
     this.rng = new Rng(seed)
-    for (let i = 0; i < F.target; i++) this.spawnFood()
+    this.foodTarget = foodTarget
+    for (let i = 0; i < foodTarget; i++) this.spawnFood()
+    this.nextStormTick = Math.round(this.rng.range(STORMS.firstDelay[0], STORMS.firstDelay[1]) * CONFIG.tickRate)
   }
 
   // ---------- food ----------
-  spawnFood(x?: number, y?: number, value?: number, color?: number, r?: number): Food {
+  spawnFood(x?: number, y?: number, value?: number, color?: number, r?: number, kind = FOOD_PLAIN): Food {
     if (x === undefined || y === undefined) {
       const a = this.rng.range(0, Math.PI * 2)
       const d = Math.sqrt(this.rng.next()) * (R - 40)
@@ -138,14 +176,19 @@ export class World {
       r: r ?? Math.min(F.maxRadius + 6, F.minRadius + v * 1.4 + this.rng.range(0, 1.5)),
       color: color ?? this.rng.pick(SKINS).colors[0],
       born: this.tick,
+      kind,
     }
+    if (kind === FOOD_FRAGMENT) this.fragments++
+    else if (kind === FOOD_CRYSTAL) this.crystals++
     this.food.set(f.id, f)
     this.foodGrid.add(f.id, f.x, f.y)
     return f
   }
 
   removeFood(f: Food): void {
-    this.food.delete(f.id)
+    if (!this.food.delete(f.id)) return
+    if (f.kind === FOOD_FRAGMENT) this.fragments--
+    else if (f.kind === FOOD_CRYSTAL) this.crystals--
     this.foodGrid.remove(f.id, f.x, f.y)
   }
 
@@ -188,6 +231,11 @@ export class World {
       offersQueued: 0,
       peakStage: stageFor(mass),
       pickInput: -1,
+      mut: -1,
+      mutHold: 0,
+      mutActive: -1,
+      mutTicks: 0,
+      mutInput: false,
       dropAcc: 0,
       stats: { bornTick: this.tick, maxMass: mass, foodEaten: 0, bestRank: 999 },
     }
@@ -246,6 +294,7 @@ export class World {
     for (const s of alive) {
       this.handleUpgrade(s)
       this.triggerAbility(s)
+      this.handleMutation(s, alive)
     }
     for (const s of alive) this.moveSnake(s)
     this.siphon(alive)
@@ -268,7 +317,7 @@ export class World {
           const kDies = kT ? false : sT ? true : b <= a * 1.05
           if (sDies) deaths.set(s, hit)
           if (kDies && k.shieldTicks <= 0 && !deaths.has(k)) deaths.set(k, { killer: s, cause: 'head' })
-        } else if (hit.cause === 'wall' || !isActive(s, TITAN)) {
+        } else if (hit.cause === 'wall' || !bodyProof(s)) {
           deaths.set(s, hit)
         }
       }
@@ -277,15 +326,143 @@ export class World {
     for (const s of alive) if (!deaths.has(s)) this.eat(s)
 
     for (const [s, d] of deaths) this.killSnake(s, d.killer, d.cause)
-    for (const s of alive) if (s.abilityTicks > 0) s.abilityTicks--
+    for (const s of alive) {
+      if (s.abilityTicks > 0) s.abilityTicks--
+      if (s.mutTicks > 0 && --s.mutTicks === 0) s.mutActive = -1
+    }
 
     // top-up food
     let n = 0
-    while (this.food.size < F.target && n++ < F.spawnPerTick) this.spawnFood()
+    while (this.food.size < this.foodTarget && n++ < F.spawnPerTick) this.spawnFood()
+    this.updateStorms()
+    this.spawnFragments()
 
     this.updateRanks()
     this.tick++
     this.inStep = false
+  }
+
+  /** Uses (or lets expire) a held mutation. */
+  private handleMutation(s: Snake, alive: Snake[]): void {
+    if (s.mut >= 0) {
+      if (s.mutInput) {
+        const kind = s.mut
+        const k = MUTATIONS.kinds[kind]
+        s.mut = -1
+        s.mutHold = 0
+        const h = s.trail[0]
+        this.emit({ type: 'mutate', id: s.id, kind, x: h.x, y: h.y })
+        if (kind === ENERGY_BURST) this.energyBurst(s, alive)
+        else {
+          s.mutActive = kind
+          s.mutTicks = Math.round(k.duration * CONFIG.tickRate)
+        }
+      } else if (--s.mutHold <= 0) {
+        s.mut = -1
+        s.mutHold = 0
+      }
+    }
+    s.mutInput = false
+  }
+
+  /** Energy Burst: knocks a share of mass off every rival nearby, scattered as food. */
+  private energyBurst(s: Snake, alive: Snake[]): void {
+    const k = MUTATIONS.kinds[ENERGY_BURST]
+    const h = s.trail[0]
+    for (const o of alive) {
+      if (o === s || !o.alive || o.shieldTicks > 0 || phased(o)) continue
+      const oh = o.trail[0]
+      if (Math.hypot(oh.x - h.x, oh.y - h.y) > k.radius) continue
+      const loss = Math.min(o.mass * k.ratio, o.mass - S.startMass)
+      if (loss <= 0) continue
+      o.mass -= loss
+      const pieces = Math.min(8, Math.ceil(loss / 3))
+      const v = Math.max(1, Math.round(loss / pieces))
+      const sk = SKINS[o.skin] ?? SKINS[0]
+      // scattered beyond the victim's own reach, so it cannot simply swallow it back
+      const ring = radiusFor(o.mass) + 70
+      for (let i = 0; i < pieces; i++) {
+        const a = this.rng.range(0, Math.PI * 2)
+        const d = ring + this.rng.range(0, 70)
+        this.spawnFood(oh.x + Math.cos(a) * d, oh.y + Math.sin(a) * d, v, sk.colors[i % sk.colors.length])
+      }
+    }
+  }
+
+  /** Forms, drifts, drains and feeds energy storms. */
+  private updateStorms(): void {
+    const T = CONFIG.tickRate
+    if (this.tick >= this.nextStormTick) {
+      const a = this.rng.range(0, Math.PI * 2)
+      const d = Math.sqrt(this.rng.next()) * R * 0.6
+      this.spawnStorm(Math.cos(a) * d, Math.sin(a) * d, this.rng.range(STORMS.radius[0], STORMS.radius[1]))
+    }
+    const warm = STORMS.warmup * T, fade = STORMS.fade * T
+    for (const st of this.storms) {
+      st.age++
+      st.x += st.vx * DT
+      st.y += st.vy * DT
+      const dc = Math.hypot(st.x, st.y)
+      if (dc + st.r * 0.3 > R * 0.85 && dc > 0) {
+        st.vx = (-st.x / dc) * STORMS.drift
+        st.vy = (-st.y / dc) * STORMS.drift
+      }
+      if (st.age < warm || st.age > st.life - fade) continue
+      // drain everything inside (never below the starting mass)
+      for (const s of this.snakes) {
+        if (!s.alive || s.shieldTicks > 0) continue
+        const h = s.trail[0]
+        if (Math.hypot(h.x - st.x, h.y - st.y) > st.r) continue
+        const loss = s.mass * STORMS.drainPerSec * DT
+        if (s.mass - loss >= S.startMass) s.mass -= loss
+      }
+      // ...but it is rich in energy crystals
+      for (let i = 0; i < STORMS.foodPerTick && this.crystals < STORMS.foodCap; i++) {
+        const ca = this.rng.range(0, Math.PI * 2)
+        const cd = Math.sqrt(this.rng.next()) * st.r * 0.92
+        const v = this.rng.int(STORMS.foodValue[0], STORMS.foodValue[1])
+        const col = STORMS.colors[this.rng.int(0, STORMS.colors.length - 1)]
+        this.spawnFood(st.x + Math.cos(ca) * cd, st.y + Math.sin(ca) * cd, v, col, undefined, FOOD_CRYSTAL)
+      }
+    }
+    this.storms = this.storms.filter((st) => st.age < st.life)
+  }
+
+  /** Starts a storm now and schedules the next one after it ends. */
+  spawnStorm(x: number, y: number, r: number): Storm {
+    const da = this.rng.range(0, Math.PI * 2)
+    const st: Storm = {
+      id: this.nextId++,
+      x,
+      y,
+      vx: Math.cos(da) * STORMS.drift,
+      vy: Math.sin(da) * STORMS.drift,
+      r,
+      age: 0,
+      life: Math.round(STORMS.duration * CONFIG.tickRate),
+    }
+    this.storms.push(st)
+    this.nextStormTick = this.tick + st.life + Math.round(this.rng.range(STORMS.interval[0], STORMS.interval[1]) * CONFIG.tickRate)
+    return st
+  }
+
+  /** Keeps a few rare mutation fragments in the arena, often inside storms. */
+  private spawnFragments(): void {
+    if (this.fragments >= MUTATIONS.fragments || this.rng.next() >= MUTATIONS.spawnChance) return
+    let x: number, y: number
+    const st = this.storms[0]
+    if (st && this.rng.next() < MUTATIONS.inStormChance) {
+      const a = this.rng.range(0, Math.PI * 2)
+      const d = Math.sqrt(this.rng.next()) * st.r * 0.8
+      x = st.x + Math.cos(a) * d
+      y = st.y + Math.sin(a) * d
+    } else {
+      const a = this.rng.range(0, Math.PI * 2)
+      const d = Math.sqrt(this.rng.next()) * (R - 80)
+      x = Math.cos(a) * d
+      y = Math.sin(a) * d
+    }
+    this.spawnFood(x, y, MUTATIONS.fragmentValue, MUTATIONS.color, MUTATIONS.fragmentRadius, FOOD_FRAGMENT)
   }
 
   /** Applies a chosen upgrade and rolls the next pending offer. */
@@ -337,7 +514,7 @@ export class World {
       if (!isActive(v, VENOM)) continue
       const h = v.trail[0]
       for (const o of alive) {
-        if (o === v || o.shieldTicks > 0 || isActive(o, PHANTOM)) continue
+        if (o === v || o.shieldTicks > 0 || phased(o)) continue
         const oh = o.trail[0]
         if (Math.hypot(oh.x - h.x, oh.y - h.y) > c.radius!) continue
         const d = o.mass * c.drainPerSec! * DT
@@ -360,7 +537,8 @@ export class World {
     const dash = isActive(s, VIPER)
     s.boosting = !dash && s.boostInput && s.mass > S.boostMinMass
     const speed = S.baseSpeed * (dash ? classOf(VIPER).speedMult! : s.boosting ? S.boostMultiplier : 1)
-    const step = speed * DT * (1 + upgradeBonus(s.ups, 'speed'))
+    const dashMut = s.mutActive === PHASE_DASH && s.mutTicks > 0 ? MUTATIONS.kinds[PHASE_DASH].speedMult : 1
+    const step = speed * DT * (1 + upgradeBonus(s.ups, 'speed')) * dashMut
     const nx = head.x + Math.cos(s.angle) * step
     const ny = head.y + Math.sin(s.angle) * step
     s.trail.unshift({ x: nx, y: ny })
@@ -402,7 +580,7 @@ export class World {
     this.bodyHash.clear()
     let used = 0
     for (const s of alive) {
-      if (s.shieldTicks > 0 || isActive(s, PHANTOM)) continue
+      if (s.shieldTicks > 0 || phased(s)) continue
       const r = radiusFor(s.mass)
       const stride = Math.max(1, Math.floor(r / 14))
       for (let i = 0; i < s.trail.length; i += stride) {
@@ -422,7 +600,7 @@ export class World {
     const h = s.trail[0]
     const r = radiusFor(s.mass)
     if (Math.hypot(h.x, h.y) + r * 0.5 > R) return { killer: null, cause: 'wall' }
-    if (isActive(s, PHANTOM)) return null // phased: passes through bodies
+    if (phased(s)) return null // phased: passes through bodies
     let result: { killer: Snake | null; cause: 'body' | 'head' | 'wall' } | null = null
     let bestD = Infinity
     this.bodyHash.query(h.x, h.y, r + S.radiusMax, (ref) => {
@@ -459,6 +637,11 @@ export class World {
       this.removeFood(f)
       s.mass += f.value * worth
       s.stats.foodEaten += f.value
+      if (f.kind === FOOD_FRAGMENT) {
+        s.mut = this.rng.int(0, MUTATIONS.kinds.length - 1)
+        s.mutHold = Math.round(MUTATIONS.hold * CONFIG.tickRate)
+        this.emit({ type: 'mutation', id: s.id, kind: s.mut })
+      }
       this.emit({ type: 'eat', id: s.id, x: f.x, y: f.y, value: f.value, color: f.color, foodId: f.id })
     }
     if (s.mass > s.stats.maxMass) s.stats.maxMass = s.mass
@@ -521,4 +704,16 @@ export class World {
 
 export function isActive(s: { cls: number; abilityTicks: number }, cls: number): boolean {
   return s.cls === cls && s.abilityTicks > 0
+}
+
+type Effects = { cls: number; abilityTicks: number; mutActive: number; mutTicks: number }
+
+/** passes through bodies (Phantom Phase or the Phase Dash mutation) */
+export function phased(s: Effects): boolean {
+  return isActive(s, PHANTOM) || (s.mutActive === PHASE_DASH && s.mutTicks > 0)
+}
+
+/** survives body crashes (Titan Bulwark or Reinforced Scales) */
+export function bodyProof(s: Effects): boolean {
+  return isActive(s, TITAN) || (s.mutActive === REINFORCED && s.mutTicks > 0)
 }

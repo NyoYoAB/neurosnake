@@ -220,7 +220,7 @@ class Room:
         if s is not None and s.alive and 0 <= index < len(s.offer):
             s.pick_input = index  # applied at the start of the next tick
 
-    def set_input(self, p: Player, angle: float, boost: bool, ability: bool = False) -> None:
+    def set_input(self, p: Player, angle: float, boost: bool, ability: bool = False, mutation: bool = False) -> None:
         s = p.snake
         if s is None or not s.alive:
             return
@@ -228,6 +228,8 @@ class Room:
         s.boost_input = boost
         if ability:
             s.ability_input = True  # consumed by the next tick
+        if mutation:
+            s.mut_input = True
 
     def disconnect(self, p: Player) -> None:
         p.outbox = None
@@ -403,6 +405,8 @@ class Room:
             visible.add(s.id)
             hx, hy = s.trail[0]
             flags = (1 if s.boosting else 0) | (2 if s.shield_ticks > 0 else 0) | (4 if s.ability_ticks > 0 else 0)
+            if s.mut_ticks > 0:
+                flags |= 8 if s.mut_active == 0 else 16 if s.mut_active == 1 else 0
             if s.id in p.known_snakes:
                 sn.append([s.id, _r1(hx), _r1(hy), round(s.angle, 3), round(s.mass, 1), flags])
             else:
@@ -439,7 +443,7 @@ class Room:
                 continue
             food_vis.add(fid)
             if fid not in known_food:
-                fa.append([fid, _r1(f.x), _r1(f.y), round(f.r, 1), f.value, f.color, f.born])
+                fa.append([fid, _r1(f.x), _r1(f.y), round(f.r, 1), f.value, f.color, f.born, f.kind])
         fr = [i for i in known_food if i not in food_vis]
         p.known_food = food_vis
 
@@ -448,7 +452,7 @@ class Room:
             et = e["type"]
             if et == "death":
                 ev.append(_round_event(e))
-            elif et in ("eat", "evolve") and e["id"] in visible:
+            elif et in ("eat", "evolve", "ability", "upgrade", "mutation", "mutate") and e["id"] in visible:
                 ev.append(_round_event(e))
 
         msg: dict[str, Any] = {"t": "s", "k": w.tick, "sn": sn}
@@ -468,10 +472,13 @@ class Room:
         me = p.snake
         msg["you"] = me.id if me is not None and me.alive else None
         msg["fo"] = focus.id if focus is not None else None
+        if w.storms:
+            msg["st"] = [[st.id, _r1(st.x), _r1(st.y), round(st.r, 1), st.age, st.life] for st in w.storms]
         if me is not None and me.alive:
             msg["kl"] = me.kills
             msg["ab"] = [me.ability_cd, me.ability_ticks]
             msg["up"] = me.ups
+            msg["mu"] = [me.mut, me.mut_hold, me.mut_active, me.mut_ticks]
             if me.offer:
                 msg["of"] = me.offer
         if p.pending_dead is not None:

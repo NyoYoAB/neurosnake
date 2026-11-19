@@ -27,7 +27,7 @@ function snapshotOf(w: World, known: Set<number>, knownFood: Set<number>, full =
   const fv = new Set<number>()
   for (const f of w.food.values()) {
     fv.add(f.id)
-    if (!knownFood.has(f.id)) (snap.fa ??= []).push([f.id, r1(f.x), r1(f.y), f.r, f.value, f.color, f.born])
+    if (!knownFood.has(f.id)) (snap.fa ??= []).push([f.id, r1(f.x), r1(f.y), f.r, f.value, f.color, f.born, f.kind])
   }
   snap.fr = [...knownFood].filter((id) => !fv.has(id))
   knownFood.clear()
@@ -85,7 +85,7 @@ describe('NetWorld', () => {
 
   it('full snapshots reset the mirror', () => {
     const net = new NetWorld()
-    net.apply({ t: 's', k: 1, sn: [], you: null, fo: null, fa: [[1, 0, 0, 5, 1, 0xffffff, 0]] })
+    net.apply({ t: 's', k: 1, sn: [], you: null, fo: null, fa: [[1, 0, 0, 5, 1, 0xffffff, 0, 0]] })
     expect(net.food.size).toBe(1)
     net.apply({ t: 's', k: 2, sn: [], you: null, fo: null, full: 1 })
     expect(net.food.size).toBe(0)

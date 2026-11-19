@@ -5,7 +5,7 @@ import { LocalSession } from './localSession'
 import { NetSession, type NetStatus } from './net/netSession'
 import { Scene, type Settings } from './render/scene'
 import type { RSnake } from './render/snakeView'
-import { CONFIG, UPGRADES, classOf, lengthFor, stageFor, stageName, upgradeBonus } from './sim/config'
+import { CONFIG, MUTATIONS, UPGRADES, classOf, lengthFor, stageFor, stageName, upgradeBonus } from './sim/config'
 import type { DeathCause, GameEvent } from './sim/world'
 
 export type GameMode = 'menu' | 'connecting' | 'playing' | 'dead'
@@ -43,6 +43,14 @@ export interface HudState {
   /** upgrades owned this life */
   ups: { id: number; key: string; name: string; level: number }[]
   instinct: { ready: number; active: boolean; seconds: number }
+  /** held mutation (null when none) */
+  mutation: { kind: number; key: string; name: string; desc: string; seconds: number; ready: number } | null
+  /** running mutation effect name, if any */
+  mutating: string | null
+  /** your head is inside an active energy storm */
+  inStorm: boolean
+  /** a storm exists somewhere in the arena */
+  storm: boolean
 }
 
 export interface DeathInfo {
@@ -95,6 +103,7 @@ export class GameClient {
   private cls = 0
   /** Predator Instinct timers (performance.now() ms) */
   private instinctUntil = 0
+  private seenStorms = new Set<number>()
   private instinctReadyAt = 0
   private destroyed = false
   private lastKillerId: number | null = null
@@ -253,6 +262,11 @@ export class GameClient {
     this.input?.triggerAbility()
   }
 
+  /** on-screen mutation button */
+  useMutation(): void {
+    this.input?.triggerMutation()
+  }
+
   /** choose one of the offered evolution upgrades */
   pickUpgrade(i: number): void {
     const p = this.session?.player
@@ -297,6 +311,7 @@ export class GameClient {
       p.targetAngle = this.input.targetAngle
       p.boostInput = this.input.boost
       if (this.input.consumeAbility()) p.abilityInput = true
+      if (this.input.consumeMutation() && p.mut >= 0) p.mutInput = true
     })
     for (const sn of s.world.snakes) if (!byId.has(sn.id)) byId.set(sn.id, sn)
     this.handleEvents(events, byId)
@@ -312,6 +327,15 @@ export class GameClient {
         this.emitHud()
       } else if (this.mode === 'dead' || this.mode === 'connecting') {
         if (net.world.focusId != null) this.focusId = net.world.focusId
+      }
+    }
+
+    for (const st of s.world.storms) {
+      if (this.seenStorms.has(st.id)) continue
+      this.seenStorms.add(st.id)
+      if (this.mode === 'playing') {
+        this.audio.storm()
+        this.pushFeed('An energy storm is forming!')
       }
     }
 
@@ -332,6 +356,7 @@ export class GameClient {
         myId: me?.alive ? me.id : null,
         lookAngle: this.input.lookAngle,
         instinct: this.instinctStrength(),
+        storms: s.world.storms,
       },
       dt,
     )
@@ -383,6 +408,11 @@ export class GameClient {
     for (const e of events) {
       if (e.type === 'eat' && me && e.id === me.id) this.audio.eat(e.value)
       else if (e.type === 'ability' && me && e.id === me.id) this.audio.ability(e.cls)
+      else if (e.type === 'mutation' && me && e.id === me.id) {
+        this.audio.fragment()
+        const k = MUTATIONS.kinds[e.kind]
+        if (k) this.pushFeed(`Mutation: ${k.name}! Press F`)
+      } else if (e.type === 'mutate' && me && e.id === me.id) this.audio.mutate(e.kind)
       else if (e.type === 'upgrade' && me && e.id === me.id) {
         this.audio.upgrade()
         const u = UPGRADES[e.up]
@@ -505,6 +535,23 @@ export class GameClient {
           })
         : [],
       ups: UPGRADES.filter((u) => (ups[u.id] ?? 0) > 0).map((u) => ({ id: u.id, key: u.key, name: u.name, level: ups[u.id] })),
+      mutation:
+        me?.alive && me.mut >= 0
+          ? {
+              kind: me.mut,
+              key: MUTATIONS.kinds[me.mut].key,
+              name: MUTATIONS.kinds[me.mut].name,
+              desc: MUTATIONS.kinds[me.mut].desc,
+              seconds: Math.ceil(me.mutHold / CONFIG.tickRate),
+              ready: me.mutHold / (MUTATIONS.hold * CONFIG.tickRate),
+            }
+          : null,
+      mutating: me?.alive && me.mutTicks > 0 && me.mutActive >= 0 ? MUTATIONS.kinds[me.mutActive].name : null,
+      inStorm: !!me?.alive && s.world.storms.some((st) => {
+        const h = me.trail[0]
+        return st.age >= CONFIG.storms.warmup * CONFIG.tickRate && Math.hypot(h.x - st.x, h.y - st.y) <= st.r
+      }),
+      storm: s.world.storms.length > 0,
       instinct: {
         ready: now >= this.instinctReadyAt ? 1 : 1 - (this.instinctReadyAt - now) / (CONFIG.instinct.cooldown * 1000),
         active: now < this.instinctUntil,

@@ -82,6 +82,18 @@ export class Input {
   }
 
   private abilityLatch = false
+  private mutationLatch = false
+
+  /** true once per press of the mutation key / button */
+  consumeMutation(): boolean {
+    const v = this.mutationLatch
+    this.mutationLatch = false
+    return v
+  }
+
+  triggerMutation(): void {
+    this.mutationLatch = true
+  }
 
   /** true once per press of the ability key / button */
   consumeAbility(): boolean {
@@ -102,6 +114,7 @@ export class Input {
     if ((e.target as HTMLElement | null)?.tagName === 'INPUT') return
     this.keys.add(e.code)
     if (!e.repeat && ['KeyE', 'KeyQ', 'ShiftLeft', 'ShiftRight'].includes(e.code)) this.abilityLatch = true
+    if (!e.repeat && e.code === 'KeyF') this.mutationLatch = true
     if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) this.usingKeys = true
     if (e.code === 'Space') e.preventDefault()
     this.onKey?.(e.code)
