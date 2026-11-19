@@ -1,0 +1,395 @@
+import { CONFIG, DT, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor } from './config'
+import { Rng, wrapAngle } from './rng'
+import { IdGrid, SpatialHash } from './spatial'
+import { SKINS } from './skins'
+
+export interface Point {
+  x: number
+  y: number
+}
+
+export interface Food {
+  id: number
+  x: number
+  y: number
+  r: number
+  value: number
+  color: number
+  /** spawn tick, used for the pop-in animation */
+  born: number
+}
+
+export interface SnakeStats {
+  bornTick: number
+  maxMass: number
+  foodEaten: number
+  bestRank: number
+}
+
+export interface Snake {
+  id: number
+  name: string
+  skin: number
+  isBot: boolean
+  alive: boolean
+  /** head-first list of trail points; trail[0] is the head */
+  trail: Point[]
+  trailLen: number
+  prevX: number
+  prevY: number
+  angle: number
+  targetAngle: number
+  boostInput: boolean
+  boosting: boolean
+  mass: number
+  kills: number
+  stage: number
+  shieldTicks: number
+  dropAcc: number
+  stats: SnakeStats
+}
+
+export type GameEvent =
+  | { type: 'death'; id: number; killer: number | null; x: number; y: number; mass: number; skin: number; cause: 'body' | 'head' | 'wall' }
+  | { type: 'eat'; id: number; x: number; y: number; value: number; color: number; foodId: number }
+  | { type: 'evolve'; id: number; stage: number }
+  | { type: 'spawn'; id: number }
+
+const S = CONFIG.snake
+const F = CONFIG.food
+const R = CONFIG.worldRadius
+
+interface BodyRef {
+  snake: Snake
+  idx: number
+  x: number
+  y: number
+}
+
+export class World {
+  readonly rng: Rng
+  tick = 0
+  snakes: Snake[] = []
+  food = new Map<number, Food>()
+  events: GameEvent[] = []
+  /** events raised outside step() are delivered with the next tick */
+  private queued: GameEvent[] = []
+  private inStep = false
+  private foodGrid = new IdGrid(128)
+  bodyHash = new SpatialHash<BodyRef>(CONFIG.spatialCell)
+  private refPool: BodyRef[] = []
+  private nextId = 1
+
+  constructor(seed = 1337) {
+    this.rng = new Rng(seed)
+    for (let i = 0; i < F.target; i++) this.spawnFood()
+  }
+
+  // ---------- food ----------
+  spawnFood(x?: number, y?: number, value?: number, color?: number, r?: number): Food {
+    if (x === undefined || y === undefined) {
+      const a = this.rng.range(0, Math.PI * 2)
+      const d = Math.sqrt(this.rng.next()) * (R - 40)
+      x = Math.cos(a) * d
+      y = Math.sin(a) * d
+    }
+    const v = value ?? (this.rng.next() < 0.08 ? 3 : this.rng.next() < 0.3 ? 2 : 1)
+    const f: Food = {
+      id: this.nextId++,
+      x,
+      y,
+      value: v,
+      r: r ?? Math.min(F.maxRadius + 6, F.minRadius + v * 1.4 + this.rng.range(0, 1.5)),
+      color: color ?? this.rng.pick(SKINS).colors[0],
+      born: this.tick,
+    }
+    this.food.set(f.id, f)
+    this.foodGrid.add(f.id, f.x, f.y)
+    return f
+  }
+
+  removeFood(f: Food): void {
+    this.food.delete(f.id)
+    this.foodGrid.remove(f.id, f.x, f.y)
+  }
+
+  queryFood(x: number, y: number, r: number, fn: (f: Food) => void): void {
+    this.foodGrid.query(x, y, r, (id) => {
+      const f = this.food.get(id)
+      if (f) fn(f)
+    })
+  }
+
+  // ---------- snakes ----------
+  spawnSnake(name: string, skin: number, isBot: boolean, mass = S.startMass): Snake {
+    const pos = this.findSpawnPoint()
+    const angle = Math.atan2(-pos.y, -pos.x) + this.rng.range(-0.8, 0.8)
+    const s: Snake = {
+      id: this.nextId++,
+      name,
+      skin,
+      isBot,
+      alive: true,
+      trail: [],
+      trailLen: 0,
+      prevX: pos.x,
+      prevY: pos.y,
+      angle,
+      targetAngle: angle,
+      boostInput: false,
+      boosting: false,
+      mass,
+      kills: 0,
+      stage: stageFor(mass),
+      shieldTicks: S.spawnShieldTicks,
+      dropAcc: 0,
+      stats: { bornTick: this.tick, maxMass: mass, foodEaten: 0, bestRank: 999 },
+    }
+    // lay the initial body out behind the head
+    const len = lengthFor(mass)
+    const step = S.baseSpeed * DT
+    for (let d = 0; d <= len + step; d += step) {
+      s.trail.push({ x: pos.x - Math.cos(angle) * d, y: pos.y - Math.sin(angle) * d })
+    }
+    s.trailLen = (s.trail.length - 1) * step
+    this.snakes.push(s)
+    this.emit({ type: 'spawn', id: s.id })
+    return s
+  }
+
+  private findSpawnPoint(): Point {
+    let best: Point = { x: 0, y: 0 }
+    let bestScore = Infinity
+    for (let i = 0; i < 24; i++) {
+      const a = this.rng.range(0, Math.PI * 2)
+      const d = Math.sqrt(this.rng.next()) * R * 0.78
+      const p = { x: Math.cos(a) * d, y: Math.sin(a) * d }
+      let score = 0
+      for (const s of this.snakes) {
+        if (!s.alive) continue
+        for (let j = 0; j < s.trail.length; j += 4) {
+          const dx = s.trail[j].x - p.x, dy = s.trail[j].y - p.y
+          const dd = dx * dx + dy * dy
+          if (dd < 400 * 400) score += 1 + (400 * 400 - dd) / 4000
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score
+        best = p
+      }
+      if (score === 0) break
+    }
+    return best
+  }
+
+  getSnake(id: number): Snake | undefined {
+    return this.snakes.find((s) => s.id === id)
+  }
+
+  // ---------- simulation ----------
+  private emit(e: GameEvent): void {
+    ;(this.inStep ? this.events : this.queued).push(e)
+  }
+
+  step(): void {
+    this.events = this.queued
+    this.queued = []
+    this.inStep = true
+    const alive = this.snakes.filter((s) => s.alive)
+
+    for (const s of alive) this.moveSnake(s)
+    this.rebuildBodyHash(alive)
+
+    const deaths = new Map<Snake, { killer: Snake | null; cause: 'body' | 'head' | 'wall' }>()
+    for (const s of alive) {
+      if (s.shieldTicks > 0) {
+        s.shieldTicks--
+        continue
+      }
+      const hit = this.checkCollision(s)
+      if (hit) {
+        if (hit.cause === 'head' && hit.killer) {
+          // head-on: smaller snake dies, near-equal both die
+          const a = s.mass, b = hit.killer.mass
+          if (a <= b * 1.05) deaths.set(s, hit)
+          if (b <= a * 1.05 && hit.killer.shieldTicks <= 0 && !deaths.has(hit.killer)) {
+            deaths.set(hit.killer, { killer: s, cause: 'head' })
+          }
+        } else {
+          deaths.set(s, hit)
+        }
+      }
+    }
+
+    for (const s of alive) if (!deaths.has(s)) this.eat(s)
+
+    for (const [s, d] of deaths) this.killSnake(s, d.killer, d.cause)
+
+    // top-up food
+    let n = 0
+    while (this.food.size < F.target && n++ < F.spawnPerTick) this.spawnFood()
+
+    this.updateRanks()
+    this.tick++
+    this.inStep = false
+  }
+
+  private moveSnake(s: Snake): void {
+    const head = s.trail[0]
+    s.prevX = head.x
+    s.prevY = head.y
+
+    const maxTurn = turnRateFor(s.mass) * DT
+    const d = wrapAngle(s.targetAngle - s.angle)
+    s.angle = wrapAngle(s.angle + Math.max(-maxTurn, Math.min(maxTurn, d)))
+
+    s.boosting = s.boostInput && s.mass > S.boostMinMass
+    const speed = S.baseSpeed * (s.boosting ? S.boostMultiplier : 1)
+    const step = speed * DT
+    const nx = head.x + Math.cos(s.angle) * step
+    const ny = head.y + Math.sin(s.angle) * step
+    s.trail.unshift({ x: nx, y: ny })
+    s.trailLen += step
+
+    if (s.boosting) {
+      const drain = (S.boostDrainBase + s.mass * S.boostDrainPerMass) * DT
+      s.mass = Math.max(S.boostMinMass * 0.9, s.mass - drain)
+      s.dropAcc += drain * F.boostDropRatio
+      if (s.dropAcc >= 1) {
+        const tail = s.trail[s.trail.length - 1]
+        const v = Math.floor(s.dropAcc)
+        s.dropAcc -= v
+        const sk = SKINS[s.skin] ?? SKINS[0]
+        this.spawnFood(
+          tail.x + this.rng.range(-6, 6),
+          tail.y + this.rng.range(-6, 6),
+          v,
+          sk.colors[this.rng.int(0, sk.colors.length - 1)],
+        )
+      }
+    }
+    this.trimTrail(s)
+  }
+
+  private trimTrail(s: Snake): void {
+    const L = lengthFor(s.mass)
+    const t = s.trail
+    while (t.length > 2) {
+      const a = t[t.length - 1], b = t[t.length - 2]
+      const seg = Math.hypot(a.x - b.x, a.y - b.y)
+      if (s.trailLen - seg < L) break
+      t.pop()
+      s.trailLen -= seg
+    }
+  }
+
+  private rebuildBodyHash(alive: Snake[]): void {
+    this.bodyHash.clear()
+    let used = 0
+    for (const s of alive) {
+      if (s.shieldTicks > 0) continue
+      const r = radiusFor(s.mass)
+      const stride = Math.max(1, Math.floor(r / 14))
+      for (let i = 0; i < s.trail.length; i += stride) {
+        let ref = this.refPool[used]
+        if (!ref) ref = this.refPool[used] = { snake: s, idx: 0, x: 0, y: 0 }
+        ref.snake = s
+        ref.idx = i
+        ref.x = s.trail[i].x
+        ref.y = s.trail[i].y
+        used++
+        this.bodyHash.insert(ref.x, ref.y, ref)
+      }
+    }
+  }
+
+  private checkCollision(s: Snake): { killer: Snake | null; cause: 'body' | 'head' | 'wall' } | null {
+    const h = s.trail[0]
+    const r = radiusFor(s.mass)
+    if (Math.hypot(h.x, h.y) + r * 0.5 > R) return { killer: null, cause: 'wall' }
+    let result: { killer: Snake | null; cause: 'body' | 'head' | 'wall' } | null = null
+    let bestD = Infinity
+    this.bodyHash.query(h.x, h.y, r + S.radiusMax, (ref) => {
+      if (ref.snake === s) return
+      const or = radiusFor(ref.snake.mass)
+      const lim = (r + or) * S.collisionFactor
+      const dx = ref.x - h.x, dy = ref.y - h.y
+      const dd = dx * dx + dy * dy
+      if (dd < lim * lim && dd < bestD) {
+        bestD = dd
+        const headZone = Math.max(2, Math.ceil(or / 10))
+        result = { killer: ref.snake, cause: ref.idx < headZone ? 'head' : 'body' }
+      }
+    })
+    return result
+  }
+
+  private eat(s: Snake): void {
+    const h = s.trail[0]
+    const r = radiusFor(s.mass)
+    const reach = r + magnetFor(r)
+    const eaten: Food[] = []
+    this.queryFood(h.x, h.y, reach + F.maxRadius, (f) => {
+      const dx = f.x - h.x, dy = f.y - h.y
+      const lim = reach + f.r
+      if (dx * dx + dy * dy < lim * lim) eaten.push(f)
+    })
+    for (const f of eaten) {
+      this.removeFood(f)
+      s.mass += f.value
+      s.stats.foodEaten += f.value
+      this.emit({ type: 'eat', id: s.id, x: f.x, y: f.y, value: f.value, color: f.color, foodId: f.id })
+    }
+    if (s.mass > s.stats.maxMass) s.stats.maxMass = s.mass
+    const st = stageFor(s.mass)
+    if (st > s.stage) this.emit({ type: 'evolve', id: s.id, stage: st })
+    s.stage = st
+  }
+
+  killSnake(s: Snake, killer: Snake | null, cause: 'body' | 'head' | 'wall'): void {
+    if (!s.alive) return
+    s.alive = false
+    const h = s.trail[0]
+    if (killer && killer !== s) killer.kills++
+    this.emit({
+      type: 'death',
+      id: s.id,
+      killer: killer && killer !== s ? killer.id : null,
+      x: h.x,
+      y: h.y,
+      mass: s.mass,
+      skin: s.skin,
+      cause,
+    })
+    // body turns into a trail of glowing remains
+    const total = s.mass * F.deathFoodRatio
+    const sk = SKINS[s.skin] ?? SKINS[0]
+    const r = radiusFor(s.mass)
+    const stride = Math.max(1, Math.floor(r / 8))
+    const pieces = Math.max(1, Math.ceil(s.trail.length / stride))
+    const per = total / pieces
+    for (let i = 0; i < s.trail.length; i += stride) {
+      const p = s.trail[i]
+      const v = Math.max(1, Math.round(per * this.rng.range(0.7, 1.3)))
+      const fx = p.x + this.rng.range(-r * 0.6, r * 0.6)
+      const fy = p.y + this.rng.range(-r * 0.6, r * 0.6)
+      if (Math.hypot(fx, fy) > R - 10) continue
+      this.spawnFood(fx, fy, v, sk.colors[(i / stride) % sk.colors.length | 0], Math.min(16, 5 + Math.sqrt(v) * 2.2))
+    }
+  }
+
+  removeSnake(id: number): void {
+    this.snakes = this.snakes.filter((s) => s.id !== id)
+  }
+
+  private updateRanks(): void {
+    const ranked = this.leaderboard()
+    ranked.forEach((s, i) => {
+      if (i + 1 < s.stats.bestRank) s.stats.bestRank = i + 1
+    })
+  }
+
+  leaderboard(): Snake[] {
+    return this.snakes.filter((s) => s.alive).sort((a, b) => b.mass - a.mass || a.id - b.id)
+  }
+}

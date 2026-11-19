@@ -1,0 +1,42 @@
+{
+  "tickRate": 20,
+  "worldRadius": 3200,
+  "spatialCell": 64,
+  "food": {
+    "target": 1500,
+    "spawnPerTick": 12,
+    "minRadius": 4,
+    "maxRadius": 8,
+    "deathFoodRatio": 0.75,
+    "boostDropRatio": 0.6
+  },
+  "snake": {
+    "startMass": 12,
+    "baseSpeed": 220,
+    "boostMultiplier": 2.0,
+    "boostMinMass": 18,
+    "boostDrainBase": 2.0,
+    "boostDrainPerMass": 0.012,
+    "baseTurnRate": 4.6,
+    "turnMassFalloff": 900,
+    "minTurnFactor": 0.38,
+    "radiusBase": 8,
+    "radiusPerSqrtMass": 0.9,
+    "radiusMax": 48,
+    "lengthBase": 50,
+    "lengthScale": 10,
+    "lengthExponent": 0.78,
+    "magnetBase": 14,
+    "magnetPerRadius": 0.7,
+    "collisionFactor": 0.82,
+    "spawnShieldTicks": 40
+  },
+  "stages": [
+    { "id": 1, "name": "Hatchling", "mass": 0 },
+    { "id": 2, "name": "Hunter", "mass": 60 },
+    { "id": 3, "name": "Predator", "mass": 220 },
+    { "id": 4, "name": "Titan", "mass": 650 },
+    { "id": 5, "name": "Leviathan", "mass": 1600 }
+  ],
+  "bots": { "count": 20 }
+}
