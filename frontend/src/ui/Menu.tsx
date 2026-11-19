@@ -23,9 +23,12 @@ interface Props {
   onCreate: (p: LocalProfile) => void
   onJoin: (p: LocalProfile, code: string) => void
   onSettings: () => void
+  /** signed-in username, or null */
+  account: string | null
+  onAccount: () => void
 }
 
-export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings }: Props) {
+export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings, account, onAccount }: Props) {
   const [name, setName] = useState(profile.name)
   const [skin, setSkin] = useState(profile.skin)
   const [cls, setCls] = useState(profile.cls)
@@ -115,7 +118,10 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
             <div>
               <b data-testid="best-mass">{best.toLocaleString()}</b>Personal best mass
             </div>
-            <button className="btn" onClick={onSettings} data-testid="open-settings" style={{ marginLeft: 'auto' }}>
+            <button className="btn account-btn" onClick={onAccount} data-testid="account-btn" style={{ marginLeft: 'auto' }} title={account ? 'Account' : 'Sign in to keep your progress across devices'}>
+              {account ? <>@{account}</> : 'Sign in'}
+            </button>
+            <button className="btn" onClick={onSettings} data-testid="open-settings">
               Settings
             </button>
           </div>

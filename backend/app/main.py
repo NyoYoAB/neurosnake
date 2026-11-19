@@ -33,7 +33,19 @@ from .protocol import (
 )
 from .room import Outbox, Player, Room
 from .rooms import RoomError, RoomManager
-from .security import IpLimiter, clean_name, new_guest_id, sign_token, valid_room_code, verify_token
+from .security import (
+    DUMMY_HASH,
+    IpLimiter,
+    check_password,
+    clean_name,
+    hash_password,
+    new_guest_id,
+    password_problem,
+    sign_token,
+    valid_room_code,
+    valid_username,
+    verify_token_issued,
+)
 from .settings import Settings, get_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -45,6 +57,16 @@ class GuestIn(BaseModel):
     token: str | None = Field(default=None, max_length=200)
 
 
+class Credentials(BaseModel):
+    username: str = Field(max_length=32)
+    password: str = Field(max_length=256)
+
+
+class PasswordChange(BaseModel):
+    current: str = Field(max_length=256)
+    new: str = Field(max_length=256)
+
+
 class AppState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -54,6 +76,11 @@ class AppState:
         self.conns_per_ip: Counter[str] = Counter()
         self.guest_limiter = IpLimiter(rate=settings.guests_per_ip_per_min / 60, burst=settings.guests_per_ip_per_min)
         self.room_limiter = IpLimiter(rate=6 / 60, burst=6)
+        #: account endpoints per IP, and failed sign-ins per username (5, then one every 3 minutes)
+        self.auth_limiter = IpLimiter(rate=10 / 60, burst=10)
+        self.login_failures = IpLimiter(rate=1 / 180, burst=5)
+        #: guest id -> unix time before which its tokens are revoked (0: none / no account)
+        self.sessions_after: dict[str, int] = {}
         self.started = time.time()
         self.connections_total = 0
         self.rejected_total = 0
@@ -62,6 +89,21 @@ class AppState:
         task = asyncio.get_running_loop().create_task(self._save(guest_id, name, mode, result))
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
+
+    async def check_token(self, token: str | None) -> str | None:
+        """The guest id of a valid, unexpired and unrevoked token, else None."""
+        v = verify_token_issued(self.settings.secret, token or "")
+        if v is None:
+            return None
+        gid, issued = v
+        after = self.sessions_after.get(gid)
+        if after is None:
+            acc = await self.db.get_account(gid)
+            after = acc.sessions_after if acc is not None else 0
+            if len(self.sessions_after) > 50000:
+                self.sessions_after.clear()
+            self.sessions_after[gid] = after
+        return gid if issued >= after else None
 
     async def _save(self, guest_id: str, name: str, mode: str, result: dict[str, Any]) -> None:
         try:
@@ -126,10 +168,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return fwd.split(",")[0].strip()
         return conn.client.host if conn.client else "?"
 
-    def bearer_guest(request: Request) -> str:
+    async def bearer_guest(request: Request) -> str:
         auth = request.headers.get("authorization", "")
         token = auth[7:] if auth.lower().startswith("bearer ") else ""
-        gid = verify_token(settings.secret, token)
+        gid = await state.check_token(token)
         if gid is None:
             raise HTTPException(401, "invalid or expired session")
         return gid
@@ -139,7 +181,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def guest(body: GuestIn, request: Request) -> dict[str, Any]:
         """Creates (or refreshes) an anonymous guest identity. No personal data is collected."""
         if body.token:
-            gid = verify_token(settings.secret, body.token)
+            gid = await state.check_token(body.token)
             if gid is not None:
                 return {"token": sign_token(settings.secret, gid), "guestId": gid}
         if not state.guest_limiter.allow(client_ip(request)):
@@ -150,7 +192,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/rooms")
     async def create_room(request: Request) -> dict[str, Any]:
-        bearer_guest(request)
+        await bearer_guest(request)
         if not state.room_limiter.allow(client_ip(request)):
             raise HTTPException(429, "too many arenas created; wait a minute")
         try:
@@ -169,11 +211,72 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/me")
     async def me(request: Request) -> dict[str, Any]:
-        gid = bearer_guest(request)
+        gid = await bearer_guest(request)
         prof = await state.db.profile(gid)
         if prof is None:
-            return {"name": None, "games": 0, "totalKills": 0, "bestMass": 0, "recent": []}
+            prof = {"name": None, "games": 0, "totalKills": 0, "bestMass": 0, "recent": []}
+        acc = await state.db.get_account(gid)
+        prof["account"] = acc.username if acc is not None else None
         return prof
+
+    # ---------------- accounts ----------------
+    def auth_limit(request: Request) -> None:
+        if not state.auth_limiter.allow(client_ip(request)):
+            raise HTTPException(429, "Too many requests. Wait a minute.")
+
+    @app.post("/api/account/register")
+    async def register(body: Credentials, request: Request) -> dict[str, Any]:
+        """Turns the current guest into an account: same identity, so stats and history are kept. No email is collected."""
+        gid = await bearer_guest(request)
+        auth_limit(request)
+        if not valid_username(body.username):
+            raise HTTPException(422, "Username: 3 to 16 letters, digits, _ or -.")
+        problem = password_problem(body.password, body.username)
+        if problem:
+            raise HTTPException(422, problem)
+        pw_hash = await asyncio.to_thread(hash_password, body.password)
+        err = await state.db.create_account(gid, body.username, pw_hash)
+        if err == "exists":
+            raise HTTPException(409, "You already have an account. Sign out first to create another.")
+        if err == "taken":
+            raise HTTPException(409, "That username is taken.")
+        return {"username": body.username, "guestId": gid, "token": sign_token(settings.secret, gid)}
+
+    @app.post("/api/account/login")
+    async def login(body: Credentials, request: Request) -> dict[str, Any]:
+        auth_limit(request)
+        key = body.username.lower()
+        if state.login_failures.blocked(key):
+            raise HTTPException(429, "Too many failed attempts for this account. Try again in a few minutes.")
+        acc = await state.db.find_account(body.username) if valid_username(body.username) else None
+        # an unknown username costs a full hash too, so timing does not reveal which names exist
+        ok = await asyncio.to_thread(check_password, body.password, acc.pw_hash if acc is not None else DUMMY_HASH)
+        if acc is None or not ok:
+            state.login_failures.allow(key)
+            raise HTTPException(401, "Wrong username or password.")
+        return {"username": acc.username, "guestId": acc.guest_id, "token": sign_token(settings.secret, acc.guest_id)}
+
+    @app.post("/api/account/password")
+    async def change_password(body: PasswordChange, request: Request) -> dict[str, Any]:
+        """Changes the password and signs out every other session."""
+        gid = await bearer_guest(request)
+        auth_limit(request)
+        acc = await state.db.get_account(gid)
+        if acc is None:
+            raise HTTPException(404, "No account for this session.")
+        key = acc.username_key
+        if state.login_failures.blocked(key):
+            raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.")
+        if not await asyncio.to_thread(check_password, body.current, acc.pw_hash):
+            state.login_failures.allow(key)
+            raise HTTPException(401, "Current password is wrong.")
+        problem = password_problem(body.new, acc.username)
+        if problem:
+            raise HTTPException(422, problem)
+        now = int(time.time())
+        await state.db.set_password(gid, await asyncio.to_thread(hash_password, body.new), now)
+        state.sessions_after[gid] = now
+        return {"token": sign_token(settings.secret, gid, now)}
 
     @app.get("/api/leaderboard")
     async def leaderboard(period: str = "week") -> dict[str, Any]:
@@ -254,7 +357,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if hello.v != PROTOCOL_VERSION:
             await _error(ws, "version", "Please reload: the game was updated.")
             return
-        guest_id = verify_token(settings.secret, hello.token)
+        guest_id = await state.check_token(hello.token)
         if guest_id is None:
             await _error(ws, "auth", "Session expired. Please reload.", 4001)
             return

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GameClient, type DeathInfo, type HudState, type UserSettings } from './game/client'
-import { ARENA_CODE, createArena, health } from './game/net/api'
+import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount } from './game/net/api'
+import { AccountModal } from './ui/AccountModal'
 import { ConnectionOverlay } from './ui/ConnectionOverlay'
 import { DeathScreen } from './ui/DeathScreen'
 import { Hud } from './ui/Hud'
@@ -27,6 +28,8 @@ export function App() {
   const [menuError, setMenuError] = useState<string | null>(null)
   const [initialCode] = useState(codeFromUrl)
   const [fatal, setFatal] = useState<string | null>(null)
+  const [account, setAccount] = useState<string | null>(storedAccount)
+  const [showAccount, setShowAccount] = useState(false)
 
   useEffect(() => {
     const c = new GameClient()
@@ -57,6 +60,26 @@ export function App() {
   }, [settings, client])
 
   const mode = hud?.mode ?? 'menu'
+
+  // once the server is reachable, confirm the stored session (it may have been signed out elsewhere)
+  useEffect(() => {
+    if (!server.online || !account) return
+    let alive = true
+    myProfile()
+      .then((p) => {
+        if (!alive || !p) return
+        syncAccount(p.account)
+        setAccount(p.account)
+      })
+      .catch((e: unknown) => {
+        if (!alive || !(e instanceof ApiError) || e.status !== 401) return
+        syncAccount(null)
+        setAccount(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [server.online, account])
 
   // poll server health while the menu is open, so online buttons reflect reality
   useEffect(() => {
@@ -152,6 +175,8 @@ export function App() {
               onCreate={(p) => void createAndJoin(p)}
               onJoin={joinArena}
               onSettings={() => setShowSettings(true)}
+              account={account}
+              onAccount={() => setShowAccount(true)}
             />
           )}
           {hud.net && <ConnectionOverlay net={hud.net} mode={mode} onMenu={backToMenu} />}
@@ -165,6 +190,15 @@ export function App() {
               }}
               onSpectate={() => client.spectate()}
               onMenu={backToMenu}
+            />
+          )}
+          {showAccount && (
+            <AccountModal
+              account={account}
+              online={server.online === true}
+              name={profile.name}
+              onAccount={setAccount}
+              onClose={() => setShowAccount(false)}
             />
           )}
           {showSettings && (

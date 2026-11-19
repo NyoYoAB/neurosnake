@@ -1,4 +1,4 @@
-"""Persistence: guest profiles and match results (SQLite locally, PostgreSQL in production)."""
+"""Persistence: guest profiles, accounts and match results (SQLite locally, PostgreSQL in production)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -29,6 +30,20 @@ class Guest(Base):
     games: Mapped[int] = mapped_column(Integer, default=0)
     total_kills: Mapped[int] = mapped_column(Integer, default=0)
     best_mass: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Account(Base):
+    """Credentials attached to a guest identity, so progress follows the player across devices."""
+
+    __tablename__ = "accounts"
+    guest_id: Mapped[str] = mapped_column(String(16), ForeignKey("guests.id"), primary_key=True)
+    #: lower-cased, unique: "Viper" and "viper" are the same account
+    username_key: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    username: Mapped[str] = mapped_column(String(16))
+    pw_hash: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    #: tokens issued before this unix time are revoked (password change)
+    sessions_after: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Match(Base):
@@ -61,6 +76,37 @@ class Database:
         async with self.session() as s:
             if await s.get(Guest, guest_id) is None:
                 s.add(Guest(id=guest_id, name=name))
+                await s.commit()
+
+    # ---------- accounts ----------
+    async def create_account(self, guest_id: str, username: str, pw_hash: str) -> str | None:
+        """Attaches credentials to the guest. Returns an error code ('taken', 'exists') or None on success."""
+        async with self.session() as s:
+            if await s.get(Account, guest_id) is not None:
+                return "exists"
+            if await s.get(Guest, guest_id) is None:
+                s.add(Guest(id=guest_id, name=username))
+            s.add(Account(guest_id=guest_id, username_key=username.lower(), username=username, pw_hash=pw_hash))
+            try:
+                await s.commit()
+            except IntegrityError:
+                return "taken"
+            return None
+
+    async def find_account(self, username: str) -> Account | None:
+        async with self.session() as s:
+            return (await s.execute(select(Account).where(Account.username_key == username.lower()))).scalar_one_or_none()
+
+    async def get_account(self, guest_id: str) -> Account | None:
+        async with self.session() as s:
+            return await s.get(Account, guest_id)
+
+    async def set_password(self, guest_id: str, pw_hash: str, sessions_after: int) -> None:
+        async with self.session() as s:
+            a = await s.get(Account, guest_id)
+            if a is not None:
+                a.pw_hash = pw_hash
+                a.sessions_after = sessions_after
                 await s.commit()
 
     async def record_match(self, guest_id: str, name: str, mode: str, r: dict[str, Any]) -> None:

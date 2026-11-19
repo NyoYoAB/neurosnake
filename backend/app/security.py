@@ -46,6 +46,12 @@ def sign_token(secret: str, guest_id: str, now: float | None = None) -> str:
 
 def verify_token(secret: str, token: str, now: float | None = None) -> str | None:
     """Returns the guest id, or None if the token is malformed, forged or expired."""
+    v = verify_token_issued(secret, token, now)
+    return v[0] if v else None
+
+
+def verify_token_issued(secret: str, token: str, now: float | None = None) -> tuple[str, int] | None:
+    """Like verify_token, also returning when the token was issued (to honour account session revocation)."""
     if not token or len(token) > 200:
         return None
     try:
@@ -64,7 +70,7 @@ def verify_token(secret: str, token: str, now: float | None = None) -> str | Non
         return None
     if not re.fullmatch(r"[0-9a-f]{16}", guest_id):
         return None
-    return guest_id
+    return guest_id, issued
 
 
 @dataclass
@@ -103,6 +109,14 @@ class IpLimiter:
             b = self.buckets[key] = TokenBucket(self.rate, self.burst)
         return b.allow()
 
+    def blocked(self, key: str) -> bool:
+        """True when the key's bucket is empty (does not spend a token)."""
+        b = self.buckets.get(key)
+        if b is None:
+            return False
+        b.allow(cost=0)  # refill only
+        return b.tokens < 1
+
 
 ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
 
@@ -113,3 +127,46 @@ def new_room_code() -> str:
 
 def valid_room_code(code: str) -> bool:
     return len(code) == 6 and all(c in ROOM_CODE_ALPHABET for c in code)
+
+
+# ---------------- accounts ----------------
+
+_USERNAME = re.compile(r"[A-Za-z0-9_-]{3,16}")
+#: scrypt cost: 16 MiB and roughly 50 ms per hash (callers run it off the event loop)
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
+
+
+def valid_username(name: str) -> bool:
+    return bool(_USERNAME.fullmatch(name or ""))
+
+
+def password_problem(password: str, username: str) -> str | None:
+    """A reason the password is unacceptable, or None."""
+    if len(password) < 8:
+        return "Password must be at least 8 characters."
+    if len(password) > 128:
+        return "Password must be at most 128 characters."
+    if password.lower() == username.lower():
+        return "Password must differ from the username."
+    return None
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
+    return "$".join(("scrypt", str(_SCRYPT_N), str(_SCRYPT_R), str(_SCRYPT_P), _b64(salt), _b64(digest)))
+
+
+def check_password(password: str, stored: str) -> bool:
+    try:
+        kind, n, r, p, salt, digest = stored.split("$")
+        if kind != "scrypt":
+            return False
+        got = hashlib.scrypt(password.encode(), salt=_unb64(salt), n=int(n), r=int(r), p=int(p), dklen=32)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(got, _unb64(digest))
+
+
+#: compared against when a username does not exist, so a miss costs as much time as a wrong password
+DUMMY_HASH = hash_password(secrets.token_hex(8))
