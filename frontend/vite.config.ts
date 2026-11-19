@@ -8,6 +8,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5420,
+    // fail loudly instead of drifting to another port (and pointing at the wrong game server)
+    strictPort: true,
     fs: { allow: ['..'] },
     proxy: {
       '/api': `http://${API}`,

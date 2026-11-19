@@ -40,6 +40,7 @@ from .terrain import TERRAIN, Disc, Terrain, inside
 
 R = WORLD_RADIUS
 TC = CONFIG["terrain"]
+AP = CONFIG["apex"]
 
 
 Cause = Literal["body", "head", "wall", "left", "pillar", "lava"]
@@ -138,6 +139,10 @@ class Snake:
     portal_cd: int = 0
     #: tick of the last portal jump (-1 never); the room re-sends the whole body then
     warp_tick: int = -1
+    #: the colossal Apex creature (driven by the world, never by a player or a bot brain)
+    apex: bool = False
+    #: ticks before this serpent can bite the Apex again
+    bite_cd: int = 0
 
 
 @dataclass(slots=True)
@@ -170,6 +175,20 @@ class World:
             self.spawn_food()
         #: tick at which the next storm forms
         self.next_storm_tick: float = js_round(self.rng.range(*STORMS["firstDelay"]) * TICK_RATE)
+        #: the Apex creature while it roams the arena
+        self.apex: Snake | None = None
+        #: its mass on arrival (bites and the slain threshold are shares of it)
+        self.apex_base = 0.0
+        #: tick at which it leaves if not slain
+        self.apex_until = 0
+        #: tick at which the next Apex arrives; a warning goes out `warning` seconds before
+        self.next_apex_tick: float = js_round(self.rng.range(*AP["firstDelay"]) * TICK_RATE)
+        self._apex_warned = False
+        self._apex_angle = 0.0
+        #: mass each serpent has bitten off the current Apex
+        self._apex_bites: dict[int, float] = {}
+        #: set by _check_collision when the head touched the Apex's tail
+        self._bite_hit: Snake | None = None
 
     # ---------- food ----------
     def spawn_food(
@@ -317,8 +336,12 @@ class World:
             self._handle_upgrade(s)
             self._trigger_ability(s)
             self._handle_mutation(s, alive)
+        self._steer_apex()
         for s in alive:
-            self._move_snake(s)
+            if s.apex:
+                self._move_apex(s)
+            else:
+                self._move_snake(s)
         self._siphon(alive)
         self._rebuild_body_hash(alive)
 
@@ -329,6 +352,8 @@ class World:
                 continue
             hit = self._check_collision(s)
             if hit is None:
+                if self._bite_hit is not None:
+                    self._bite(s, self._bite_hit)
                 continue
             killer, cause = hit
             if cause == "head" and killer is not None:
@@ -340,13 +365,13 @@ class World:
                 k_dies = False if k_t else True if s_t else b <= a * 1.05
                 if s_dies:
                     deaths[s] = hit
-                if k_dies and killer.shield_ticks <= 0 and killer not in deaths:
+                if k_dies and not killer.apex and killer.shield_ticks <= 0 and killer not in deaths:
                     deaths[killer] = (s, "head")
             elif cause != "body" or not body_proof(s):
                 deaths[s] = hit
 
         for s in alive:
-            if s not in deaths:
+            if s not in deaths and not s.apex:
                 self._eat(s)
 
         for s, (killer, cause) in deaths.items():
@@ -358,6 +383,8 @@ class World:
                 s.mut_ticks -= 1
                 if s.mut_ticks == 0:
                     s.mut_active = -1
+            if s.bite_cd > 0:
+                s.bite_cd -= 1
 
         n = 0
         while len(self.food) < self.food_target and n < F["spawnPerTick"]:
@@ -365,6 +392,7 @@ class World:
             self.spawn_food()
         self._update_storms()
         self._spawn_fragments()
+        self._update_apex()
 
         self._update_ranks()
         self.tick += 1
@@ -473,6 +501,128 @@ class World:
         self.storms.append(st)
         self.next_storm_tick = self.tick + st.life + js_round(self.rng.range(*STORMS["interval"]) * TICK_RATE)
         return st
+
+    # ---------- the Apex creature ----------
+
+    def _update_apex(self) -> None:
+        """Warns, spawns, ends (slain or gone) and reschedules the Apex."""
+        a = self.apex
+        if a is not None:
+            hx, hy = a.trail[0]
+            if a.mass < self.apex_base * AP["slainFrac"]:
+                # slain: the biter who took the most gets the kill; its body becomes a feast
+                top: Snake | None = None
+                top_amt = 0.0
+                for id_, amt in self._apex_bites.items():
+                    b = self.get_snake(id_)
+                    if b is not None and b.alive and amt > top_amt:
+                        top, top_amt = b, amt
+                self.kill_snake(a, top, "body", AP["feastRatio"])
+                self._emit({"type": "apex", "phase": "slain", "id": a.id, "x": hx, "y": hy, "by": top.id if top else None})
+                self._end_apex()
+            elif self.tick >= self.apex_until:
+                # it returns to the deep, leaving nothing behind
+                a.alive = False
+                self._emit(
+                    {
+                        "type": "death",
+                        "id": a.id,
+                        "killer": None,
+                        "x": hx,
+                        "y": hy,
+                        "mass": a.mass,
+                        "skin": a.skin,
+                        "cause": "left",
+                    }
+                )
+                self._emit({"type": "apex", "phase": "leave", "id": a.id, "x": hx, "y": hy, "by": None})
+                self._end_apex()
+            return
+        if not self._apex_warned and self.tick >= self.next_apex_tick - js_round(AP["warning"] * TICK_RATE):
+            self._apex_warned = True
+            self._apex_angle = self.rng.range(0, math.pi * 2)
+            x, y = math.cos(self._apex_angle) * R * 0.8, math.sin(self._apex_angle) * R * 0.8
+            self._emit({"type": "apex", "phase": "warn", "id": 0, "x": x, "y": y, "by": None})
+        if self.tick >= self.next_apex_tick:
+            self.spawn_apex(self._apex_angle)
+
+    def _end_apex(self) -> None:
+        self.apex = None
+        self._apex_bites.clear()
+        self._apex_warned = False
+        self.next_apex_tick = self.tick + js_round(self.rng.range(*AP["interval"]) * TICK_RATE)
+
+    def spawn_apex(self, angle: float) -> Snake:
+        """The Apex rises at the rim (polar angle `angle`), coiled along it, and turns inward."""
+        a = self.spawn_snake(AP["name"], AP["skin"], False, AP["mass"], TITAN)
+        a.apex = True
+        a.shield_ticks = 0
+        rho = R * 0.8
+        step = S["baseSpeed"] * AP["speed"] * DT
+        n = math.ceil(length_for(AP["mass"]) / step) + 1
+        a.trail = []
+        for i in range(n):
+            t = angle - (i * step) / rho
+            a.trail.append([math.cos(t) * rho, math.sin(t) * rho])
+        a.trail_len = (n - 1) * step
+        a.prev_x, a.prev_y = a.trail[0]
+        a.angle = a.target_angle = wrap_angle(angle + math.pi / 2 + 0.7)
+        self.apex = a
+        self.apex_base = a.mass
+        self.apex_until = self.tick + js_round(AP["duration"] * TICK_RATE)
+        self._apex_warned = True
+        self._apex_bites.clear()
+        self._emit({"type": "apex", "phase": "spawn", "id": a.id, "x": a.trail[0][0], "y": a.trail[0][1], "by": None})
+        return a
+
+    def _steer_apex(self) -> None:
+        """Hunts the nearest serpent in sight, otherwise patrols; always turns back from the rim."""
+        a = self.apex
+        if a is None or not a.alive or (self.tick + a.id) % 5 != 0:
+            return
+        hx, hy = a.trail[0]
+        prey: Snake | None = None
+        best = AP["sight"]
+        for s in self.snakes:
+            if not s.alive or s is a or s.shield_ticks > 0:
+                continue
+            d = math.hypot(s.trail[0][0] - hx, s.trail[0][1] - hy)
+            if d < best:
+                best, prey = d, s
+        if prey is not None:
+            ta = math.atan2(prey.trail[0][1] - hy, prey.trail[0][0] - hx)
+        else:
+            ta = math.atan2(-hy, -hx) + 0.9 * math.sin(self.tick / 80)
+        dc = math.hypot(hx, hy)
+        if dc > R * 0.72:
+            w = min(1, (dc - R * 0.72) / (R * 0.12))
+            ta += wrap_angle(math.atan2(-hy, -hx) - ta) * w
+        a.target_angle = wrap_angle(ta)
+
+    def _move_apex(self, s: Snake) -> None:
+        """The Apex ignores terrain: it neither boosts, burns, slows, swirls nor warps."""
+        hx, hy = s.trail[0]
+        s.prev_x, s.prev_y = hx, hy
+        max_turn = turn_rate_for(s.mass) * DT * AP["turnMult"]
+        d = wrap_angle(s.target_angle - s.angle)
+        s.angle = wrap_angle(s.angle + max(-max_turn, min(max_turn, d)))
+        step = S["baseSpeed"] * AP["speed"] * DT
+        s.trail.insert(0, [hx + math.cos(s.angle) * step, hy + math.sin(s.angle) * step])
+        s.trail_len += step
+        s.boosting = False
+        self._trim_trail(s)
+
+    def _bite(self, s: Snake, a: Snake) -> None:
+        """A bite out of the Apex's tail: it shrinks, the biter grows."""
+        if s.bite_cd > 0:
+            return
+        s.bite_cd = js_round(AP["biteCooldown"] * TICK_RATE)
+        amount = self.apex_base * AP["bite"]
+        a.mass -= amount
+        s.mass += amount * AP["reward"]
+        self._apex_bites[s.id] = self._apex_bites.get(s.id, 0.0) + amount
+        hx, hy = s.trail[0]
+        self._emit({"type": "bite", "id": s.id, "apex": a.id, "x": hx, "y": hy, "left": a.mass / self.apex_base})
 
     def _spawn_fragments(self) -> None:
         """Keeps a few rare mutation fragments in the arena, often inside storms."""
@@ -632,6 +782,9 @@ class World:
                 bh.insert(p[0], p[1], BodyRef(s, i, p[0], p[1]))
 
     def _check_collision(self, s: Snake) -> tuple[Snake | None, Cause] | None:
+        self._bite_hit = None
+        if s.apex:
+            return None  # nothing can crash the Apex: it can only be bitten down
         hx, hy = s.trail[0]
         r = radius_for(s.mass)
         if math.hypot(hx, hy) + r * 0.5 > R:
@@ -652,7 +805,12 @@ class World:
             lim = (r + o_r) * cf
             dx, dy = ref.x - hx, ref.y - hy
             dd = dx * dx + dy * dy
-            if dd < lim * lim and dd < best_d:
+            if dd >= lim * lim:
+                continue
+            if ref.snake.apex and ref.idx >= len(ref.snake.trail) * (1 - AP["tailFrac"]):
+                self._bite_hit = ref.snake  # the tail is the Apex's weak point: biting it is safe
+                continue
+            if dd < best_d:
                 best_d = dd
                 head_zone = max(2, math.ceil(o_r / 10))
                 result = (ref.snake, "head" if ref.idx < head_zone else "body")
@@ -692,7 +850,7 @@ class World:
             self._emit({"type": "evolve", "id": s.id, "stage": st})
         s.stage = st
 
-    def kill_snake(self, s: Snake, killer: Snake | None, cause: Cause) -> None:
+    def kill_snake(self, s: Snake, killer: Snake | None, cause: Cause, food_ratio: float | None = None) -> None:
         if not s.alive:
             return
         s.alive = False
@@ -713,7 +871,9 @@ class World:
             }
         )
         venom_kill = credited is not None and credited.cls == VENOM
-        total = s.mass * (class_of(VENOM)["killFoodRatio"] if venom_kill else F["deathFoodRatio"])
+        if food_ratio is None:
+            food_ratio = class_of(VENOM)["killFoodRatio"] if venom_kill else F["deathFoodRatio"]
+        total = s.mass * food_ratio
         colors = SKIN_COLORS[s.skin] if 0 <= s.skin < len(SKIN_COLORS) else SKIN_COLORS[0]
         r = radius_for(s.mass)
         stride = max(1, math.floor(r / 8))
@@ -738,7 +898,7 @@ class World:
                 s.stats.best_rank = i + 1
 
     def leaderboard(self) -> list[Snake]:
-        return sorted((s for s in self.snakes if s.alive), key=lambda s: (-s.mass, s.id))
+        return sorted((s for s in self.snakes if s.alive and not s.apex), key=lambda s: (-s.mass, s.id))
 
 
 def is_active(s: Snake, cls: int) -> bool:

@@ -19,6 +19,13 @@ test.beforeEach(async ({ page }) => {
   }
 })
 
+/** Starts Solo Survival with a long spawn shield, for scripted checks that a stray bot, pillar or lava pool must not cut short. */
+async function startSolo(page: Page): Promise<void> {
+  await page.getByTestId('play-solo').click()
+  await expect(page.getByTestId('hud')).toBeVisible()
+  await page.evaluate(() => ((window as any).__neurosnake.session.player.shieldTicks = 100000)) // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
 async function probe(page: Page): Promise<Probe> {
   return page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -167,9 +174,9 @@ test('mobile: touch stick steers and boost button works', async ({ page, isMobil
   await canvas.dispatchEvent('pointermove', { pointerType: 'touch', pointerId: 7, clientX: 40, clientY: box.height - 160, isPrimary: true })
   // poll rather than sleep: under parallel load a fixed wait can sample mid-turn
   await expect.poll(async () => Math.abs(Math.abs((await probe(page)).angle) - Math.PI), { timeout: 8_000 }).toBeLessThan(0.2)
-  await expect(page.getByRole('button', { name: 'Boost' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Boost', exact: true })).toBeVisible()
   await page.evaluate(() => ((window as any).__neurosnake.session.player.mass = 120))
-  await page.getByRole('button', { name: 'Boost' }).dispatchEvent('pointerdown', { pointerType: 'touch' })
+  await page.getByRole('button', { name: 'Boost', exact: true }).dispatchEvent('pointerdown', { pointerType: 'touch' })
   await page.waitForTimeout(400)
   expect(await page.evaluate(() => (window as any).__neurosnake.session.player.boosting)).toBe(true)
 })
@@ -178,8 +185,7 @@ test('classes: pick Titan, unleash the ability, see the cooldown', async ({ page
   await page.goto('/')
   await page.getByTestId('class-titan').click()
   await expect(page.getByTestId('class-titan')).toHaveAttribute('aria-checked', 'true')
-  await page.getByTestId('play-solo').click()
-  await expect(page.getByTestId('hud')).toBeVisible()
+  await startSolo(page)
   const btn = page.getByTestId('ability-btn')
   await expect(btn).toContainText('Titan')
   await expect(btn).toHaveClass(/ready/)
@@ -204,7 +210,12 @@ test('evolution choice and Predator Instinct', async ({ page, isMobile }) => {
   await expect(page.getByTestId('hud')).toBeVisible()
   // grow past the Hunter threshold
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await page.evaluate(() => ((window as any).__neurosnake.session.player.mass = 61))
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const p = (window as any).__neurosnake.session.player
+    p.shieldTicks = 100000 // a bot must not end the run mid-check
+    p.mass = 61
+  })
   const offer = page.getByTestId('evo-offer')
   await expect(offer).toBeVisible()
   await expect(offer.locator('.evo-card')).toHaveCount(3)
@@ -228,8 +239,7 @@ test('energy storm warning and a mutation unleashed with F', async ({ page, isMo
   test.skip(isMobile, 'keyboard flow')
   await page.goto('/')
   await page.getByTestId('class-titan').click()
-  await page.getByTestId('play-solo').click()
-  await expect(page.getByTestId('hud')).toBeVisible()
+  await startSolo(page)
   // a storm forms right on top of us
   await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -259,8 +269,7 @@ test('energy storm warning and a mutation unleashed with F', async ({ page, isMo
 test('biome terrain: a portal jump, the region toast and a lava death', async ({ page, isMobile }) => {
   test.skip(isMobile, 'scripted placement')
   await page.goto('/')
-  await page.getByTestId('play-solo').click()
-  await expect(page.getByTestId('hud')).toBeVisible()
+  await startSolo(page)
   // head straight into the inner gate east of the core; it links to the far west (Volcanic Rift)
   const box = page.viewportSize()!
   await page.mouse.move(box.width - 20, box.height / 2)
@@ -273,6 +282,17 @@ test('biome terrain: a portal jump, the region toast and a lava death', async ({
     c.pushFeed = (text: string) => (seen.push(text), push(text))
     const s = c.session
     const me = s.player
+    // record our portal jumps as they happen
+    const warps: { x0: number; x1: number }[] = ((window as any).__warps = [])
+    const step = s.world.step.bind(s.world)
+    s.world.step = () => {
+      step()
+      for (const e of s.world.events) if (e.type === 'warp' && e.id === me.id) warps.push(e)
+    }
+    // we are now in the core (whatever biome we spawned in): the region hint is skipped when hopping straight
+    // back to the previous region, and the HUD samples biomes too coarsely to be sure to see our short stay here
+    c.lastBiome = 0
+    c.prevBiome = -1
     const gate = s.world.terrain.portals[0]
     const x = gate.x - gate.r - 6
     me.trail = Array.from({ length: 30 }, (_, i) => ({ x: x - i * 4, y: gate.y }))
@@ -282,8 +302,10 @@ test('biome terrain: a portal jump, the region toast and a lava death', async ({
     me.angle = me.targetAngle = 0
     me.shieldTicks = 100000
   })
-  await expect.poll(() => page.evaluate(() => (window as any).__neurosnake.session.player.warpTick)).toBeGreaterThanOrEqual(0) // eslint-disable-line @typescript-eslint/no-explicit-any
-  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.trail[0].x)).toBeLessThan(-2000) // eslint-disable-line @typescript-eslint/no-explicit-any
+  await expect.poll(() => page.evaluate(() => (window as any).__warps.length)).toBeGreaterThan(0) // eslint-disable-line @typescript-eslint/no-explicit-any
+  const warp = await page.evaluate(() => (window as any).__warps[0]) // eslint-disable-line @typescript-eslint/no-explicit-any
+  expect(warp.x0).toBeGreaterThan(400) // in through the east gate...
+  expect(warp.x1).toBeLessThan(-2000) // ...out on the far west side
   await expect.poll(() => page.evaluate(() => (window as any).__toasts.join('|'))).toContain('Volcanic Rift') // eslint-disable-line @typescript-eslint/no-explicit-any
   await expect(page.getByTestId('hud')).toHaveAttribute('data-biome', 'Volcanic Rift')
 
@@ -301,4 +323,50 @@ test('biome terrain: a portal jump, the region toast and a lava death', async ({
   })
   await expect(page.getByText('BURNED')).toBeVisible()
   await expect(page.getByText('You were consumed by lava')).toBeVisible()
+})
+
+test('the Apex: warning, health bar, a safe bite on its tail, then it leaves', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'scripted placement')
+  await page.goto('/')
+  await startSolo(page)
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c = (window as any).__neurosnake
+    const seen: string[] = ((window as any).__toasts = []) // eslint-disable-line @typescript-eslint/no-explicit-any
+    const push = c.pushFeed.bind(c)
+    c.pushFeed = (text: string) => (seen.push(text), push(text))
+    c.session.player.shieldTicks = 100000
+    c.session.world.nextApexTick = c.session.world.tick + 6 * 20 + 20
+  })
+  await expect.poll(() => page.evaluate(() => (window as any).__toasts.join('|'))).toContain('is coming') // eslint-disable-line @typescript-eslint/no-explicit-any
+  const bar = page.getByTestId('apex-bar')
+  await expect(bar).toBeVisible({ timeout: 10000 })
+  await expect(bar).toContainText('Abyssal Wyrm')
+
+  // put our head on its golden tail: a bite, not a death
+  const before = await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const s = (window as any).__neurosnake.session
+    const a = s.world.apex
+    const me = s.player
+    me.shieldTicks = 0
+    const p = a.trail[a.trail.length - 4], q = a.trail[a.trail.length - 5]
+    const ang = Math.atan2(p.y - q.y, p.x - q.x) + Math.PI / 2
+    me.trail = Array.from({ length: 30 }, (_, i) => ({ x: p.x - Math.cos(ang) * i * 4, y: p.y - Math.sin(ang) * i * 4 }))
+    me.prevX = p.x
+    me.prevY = p.y
+    me.angle = me.targetAngle = ang
+    return a.mass
+  })
+  await expect.poll(() => page.evaluate(() => (window as any).__neurosnake.session.world.apex.mass)).toBeLessThan(before) // eslint-disable-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.alive)).toBe(true) // eslint-disable-line @typescript-eslint/no-explicit-any
+
+  // time is up: it returns to the deep
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = (window as any).__neurosnake.session.world
+    w.apexUntil = w.tick
+  })
+  await expect(bar).toBeHidden()
+  await expect.poll(() => page.evaluate(() => (window as any).__toasts.join('|'))).toContain('returns to the deep') // eslint-disable-line @typescript-eslint/no-explicit-any
 })

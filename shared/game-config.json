@@ -307,5 +307,29 @@
       "outer": 0.8,
       "cooldown": 3
     }
+  },
+  "apex": {
+    "name": "Abyssal Wyrm",
+    "skin": 6,
+    "firstDelay": [
+      150,
+      210
+    ],
+    "interval": [
+      240,
+      330
+    ],
+    "warning": 6,
+    "duration": 75,
+    "mass": 2200,
+    "speed": 0.8,
+    "turnMult": 1.6,
+    "sight": 1500,
+    "tailFrac": 0.2,
+    "bite": 0.02,
+    "biteCooldown": 0.5,
+    "reward": 0.6,
+    "slainFrac": 0.4,
+    "feastRatio": 0.7
   }
 }

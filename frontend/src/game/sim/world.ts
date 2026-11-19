@@ -96,6 +96,10 @@ export interface Snake {
   portalCd: number
   /** tick of the last portal jump (-1 never); the server re-sends the whole body then */
   warpTick: number
+  /** the colossal Apex creature (driven by the world, never by a player or a bot brain) */
+  apex: boolean
+  /** ticks before this serpent can bite the Apex again */
+  biteCd: number
   dropAcc: number
   stats: SnakeStats
 }
@@ -125,10 +129,28 @@ export type GameEvent =
   | { type: 'mutation'; id: number; kind: number }
   | { type: 'warp'; id: number; x0: number; y0: number; x1: number; y1: number }
   | { type: 'mutate'; id: number; kind: number; x: number; y: number }
+  /** a bite out of the Apex's tail: biter id, apex id, where, and the Apex's remaining share of its arrival mass */
+  | { type: 'bite'; id: number; apex: number; x: number; y: number; left: number }
+  /** Apex lifecycle; `by` is the top biter when slain */
+  | { type: 'apex'; phase: ApexPhase; id: number; x: number; y: number; by: number | null }
+
+export type ApexPhase = 'warn' | 'spawn' | 'slain' | 'leave'
+
+/** what a client knows about the Apex arena-wide (HUD bar, minimap), even when it is off screen */
+export interface ApexInfo {
+  id: number
+  x: number
+  y: number
+  /** remaining share of its arrival mass (it is slain below `slainFrac`) */
+  left: number
+  /** ticks until it leaves */
+  ticks: number
+}
 
 const S = CONFIG.snake
 const F = CONFIG.food
 const TC = CONFIG.terrain
+const AP = CONFIG.apex
 
 
 const R = CONFIG.worldRadius
@@ -160,6 +182,20 @@ export class World {
   nextStormTick: number
   private fragments = 0
   private crystals = 0
+  /** the Apex creature while it roams the arena */
+  apex: Snake | null = null
+  /** its mass on arrival (bites and the slain threshold are shares of it) */
+  apexBase = 0
+  /** tick at which it leaves if not slain */
+  apexUntil = 0
+  /** tick at which the next Apex arrives; a warning goes out `warning` seconds before */
+  nextApexTick: number
+  private apexWarned = false
+  private apexAngle = 0
+  /** mass each serpent has bitten off the current Apex */
+  private apexBites = new Map<number, number>()
+  /** set by checkCollision when the head touched the Apex's tail */
+  private biteHit: Snake | null = null
 
   /** plain food kept in the arena (0 in tests that place food by hand) */
   readonly foodTarget: number
@@ -169,6 +205,7 @@ export class World {
     this.foodTarget = foodTarget
     for (let i = 0; i < foodTarget; i++) this.spawnFood()
     this.nextStormTick = Math.round(this.rng.range(STORMS.firstDelay[0], STORMS.firstDelay[1]) * CONFIG.tickRate)
+    this.nextApexTick = Math.round(this.rng.range(AP.firstDelay[0], AP.firstDelay[1]) * CONFIG.tickRate)
   }
 
   // ---------- food ----------
@@ -257,6 +294,8 @@ export class World {
       mutInput: false,
       portalCd: 0,
       warpTick: -1,
+      apex: false,
+      biteCd: 0,
       dropAcc: 0,
       stats: { bornTick: this.tick, maxMass: mass, foodEaten: 0, bestRank: 999 },
     }
@@ -323,7 +362,11 @@ export class World {
       this.triggerAbility(s)
       this.handleMutation(s, alive)
     }
-    for (const s of alive) this.moveSnake(s)
+    this.steerApex()
+    for (const s of alive) {
+      if (s.apex) this.moveApex(s)
+      else this.moveSnake(s)
+    }
     this.siphon(alive)
     this.rebuildBodyHash(alive)
 
@@ -334,6 +377,7 @@ export class World {
         continue
       }
       const hit = this.checkCollision(s)
+      if (!hit && this.biteHit) this.bite(s, this.biteHit)
       if (hit) {
         if (hit.cause === 'head' && hit.killer) {
           // head-on: smaller snake dies, near-equal both die; an active Titan always wins
@@ -343,19 +387,20 @@ export class World {
           const sDies = sT ? false : kT ? true : a <= b * 1.05
           const kDies = kT ? false : sT ? true : b <= a * 1.05
           if (sDies) deaths.set(s, hit)
-          if (kDies && k.shieldTicks <= 0 && !deaths.has(k)) deaths.set(k, { killer: s, cause: 'head' })
+          if (kDies && !k.apex && k.shieldTicks <= 0 && !deaths.has(k)) deaths.set(k, { killer: s, cause: 'head' })
         } else if (hit.cause !== 'body' || !bodyProof(s)) {
           deaths.set(s, hit)
         }
       }
     }
 
-    for (const s of alive) if (!deaths.has(s)) this.eat(s)
+    for (const s of alive) if (!deaths.has(s) && !s.apex) this.eat(s)
 
     for (const [s, d] of deaths) this.killSnake(s, d.killer, d.cause)
     for (const s of alive) {
       if (s.abilityTicks > 0) s.abilityTicks--
       if (s.mutTicks > 0 && --s.mutTicks === 0) s.mutActive = -1
+      if (s.biteCd > 0) s.biteCd--
     }
 
     // top-up food
@@ -363,6 +408,7 @@ export class World {
     while (this.food.size < this.foodTarget && n++ < F.spawnPerTick) this.spawnFood()
     this.updateStorms()
     this.spawnFragments()
+    this.updateApex()
 
     this.updateRanks()
     this.tick++
@@ -471,6 +517,136 @@ export class World {
     this.storms.push(st)
     this.nextStormTick = this.tick + st.life + Math.round(this.rng.range(STORMS.interval[0], STORMS.interval[1]) * CONFIG.tickRate)
     return st
+  }
+
+  // ---------- the Apex creature ----------
+
+  apexInfo(): ApexInfo | null {
+    const a = this.apex
+    if (!a || !a.alive) return null
+    return { id: a.id, x: a.trail[0].x, y: a.trail[0].y, left: a.mass / this.apexBase, ticks: Math.max(0, this.apexUntil - this.tick) }
+  }
+
+  /** Warns, spawns, ends (slain or gone) and reschedules the Apex. */
+  private updateApex(): void {
+    const T = CONFIG.tickRate
+    const a = this.apex
+    if (a) {
+      const h = a.trail[0]
+      if (a.mass < this.apexBase * AP.slainFrac) {
+        // slain: the biter who took the most gets the kill; its body becomes a feast
+        let top: Snake | null = null
+        let topAmt = 0
+        for (const [id, amt] of this.apexBites) {
+          const b = this.getSnake(id)
+          if (b && b.alive && amt > topAmt) {
+            top = b
+            topAmt = amt
+          }
+        }
+        this.killSnake(a, top, 'body', AP.feastRatio)
+        this.emit({ type: 'apex', phase: 'slain', id: a.id, x: h.x, y: h.y, by: top ? top.id : null })
+        this.endApex()
+      } else if (this.tick >= this.apexUntil) {
+        // it returns to the deep, leaving nothing behind
+        a.alive = false
+        this.emit({ type: 'death', id: a.id, killer: null, x: h.x, y: h.y, mass: a.mass, skin: a.skin, cause: 'left' })
+        this.emit({ type: 'apex', phase: 'leave', id: a.id, x: h.x, y: h.y, by: null })
+        this.endApex()
+      }
+      return
+    }
+    if (!this.apexWarned && this.tick >= this.nextApexTick - Math.round(AP.warning * T)) {
+      this.apexWarned = true
+      this.apexAngle = this.rng.range(0, Math.PI * 2)
+      const x = Math.cos(this.apexAngle) * R * 0.8, y = Math.sin(this.apexAngle) * R * 0.8
+      this.emit({ type: 'apex', phase: 'warn', id: 0, x, y, by: null })
+    }
+    if (this.tick >= this.nextApexTick) this.spawnApex(this.apexAngle)
+  }
+
+  private endApex(): void {
+    this.apex = null
+    this.apexBites.clear()
+    this.apexWarned = false
+    this.nextApexTick = this.tick + Math.round(this.rng.range(AP.interval[0], AP.interval[1]) * CONFIG.tickRate)
+  }
+
+  /** The Apex rises at the rim (polar angle `angle`), coiled along it, and turns inward. */
+  spawnApex(angle: number): Snake {
+    const a = this.spawnSnake(AP.name, AP.skin, false, AP.mass, TITAN)
+    a.apex = true
+    a.shieldTicks = 0
+    const rho = R * 0.8
+    const step = S.baseSpeed * AP.speed * DT
+    const n = Math.ceil(lengthFor(AP.mass) / step) + 1
+    a.trail = []
+    for (let i = 0; i < n; i++) {
+      const t = angle - (i * step) / rho
+      a.trail.push({ x: Math.cos(t) * rho, y: Math.sin(t) * rho })
+    }
+    a.trailLen = (n - 1) * step
+    a.prevX = a.trail[0].x
+    a.prevY = a.trail[0].y
+    a.angle = a.targetAngle = wrapAngle(angle + Math.PI / 2 + 0.7)
+    this.apex = a
+    this.apexBase = a.mass
+    this.apexUntil = this.tick + Math.round(AP.duration * CONFIG.tickRate)
+    this.apexWarned = true
+    this.apexBites.clear()
+    this.emit({ type: 'apex', phase: 'spawn', id: a.id, x: a.trail[0].x, y: a.trail[0].y, by: null })
+    return a
+  }
+
+  /** Hunts the nearest serpent in sight, otherwise patrols; always turns back from the rim. */
+  private steerApex(): void {
+    const a = this.apex
+    if (!a || !a.alive || (this.tick + a.id) % 5 !== 0) return
+    const h = a.trail[0]
+    let prey: Snake | null = null
+    let best = AP.sight
+    for (const s of this.snakes) {
+      if (!s.alive || s === a || s.shieldTicks > 0) continue
+      const d = Math.hypot(s.trail[0].x - h.x, s.trail[0].y - h.y)
+      if (d < best) {
+        best = d
+        prey = s
+      }
+    }
+    let ta = prey ? Math.atan2(prey.trail[0].y - h.y, prey.trail[0].x - h.x) : Math.atan2(-h.y, -h.x) + 0.9 * Math.sin(this.tick / 80)
+    const dc = Math.hypot(h.x, h.y)
+    if (dc > R * 0.72) {
+      const w = Math.min(1, (dc - R * 0.72) / (R * 0.12))
+      ta += wrapAngle(Math.atan2(-h.y, -h.x) - ta) * w
+    }
+    a.targetAngle = wrapAngle(ta)
+  }
+
+  /** The Apex ignores terrain: it neither boosts, burns, slows, swirls nor warps. */
+  private moveApex(s: Snake): void {
+    const head = s.trail[0]
+    s.prevX = head.x
+    s.prevY = head.y
+    const maxTurn = turnRateFor(s.mass) * DT * AP.turnMult
+    const d = wrapAngle(s.targetAngle - s.angle)
+    s.angle = wrapAngle(s.angle + Math.max(-maxTurn, Math.min(maxTurn, d)))
+    const step = S.baseSpeed * AP.speed * DT
+    s.trail.unshift({ x: head.x + Math.cos(s.angle) * step, y: head.y + Math.sin(s.angle) * step })
+    s.trailLen += step
+    s.boosting = false
+    this.trimTrail(s)
+  }
+
+  /** A bite out of the Apex's tail: it shrinks, the biter grows. */
+  private bite(s: Snake, a: Snake): void {
+    if (s.biteCd > 0) return
+    s.biteCd = Math.round(AP.biteCooldown * CONFIG.tickRate)
+    const amount = this.apexBase * AP.bite
+    a.mass -= amount
+    s.mass += amount * AP.reward
+    this.apexBites.set(s.id, (this.apexBites.get(s.id) ?? 0) + amount)
+    const h = s.trail[0]
+    this.emit({ type: 'bite', id: s.id, apex: a.id, x: h.x, y: h.y, left: a.mass / this.apexBase })
   }
 
   /** Keeps a few rare mutation fragments in the arena, often inside storms. */
@@ -652,6 +828,8 @@ export class World {
   }
 
   private checkCollision(s: Snake): { killer: Snake | null; cause: HitCause } | null {
+    this.biteHit = null
+    if (s.apex) return null // nothing can crash the Apex: it can only be bitten down
     const h = s.trail[0]
     const r = radiusFor(s.mass)
     if (Math.hypot(h.x, h.y) + r * 0.5 > R) return { killer: null, cause: 'wall' }
@@ -666,7 +844,12 @@ export class World {
       const lim = (r + or) * S.collisionFactor
       const dx = ref.x - h.x, dy = ref.y - h.y
       const dd = dx * dx + dy * dy
-      if (dd < lim * lim && dd < bestD) {
+      if (dd >= lim * lim) return
+      if (ref.snake.apex && ref.idx >= ref.snake.trail.length * (1 - AP.tailFrac)) {
+        this.biteHit = ref.snake // the tail is the Apex's weak point: biting it is safe
+        return
+      }
+      if (dd < bestD) {
         bestD = dd
         const headZone = Math.max(2, Math.ceil(or / 10))
         result = { killer: ref.snake, cause: ref.idx < headZone ? 'head' : 'body' }
@@ -711,7 +894,7 @@ export class World {
     }
   }
 
-  killSnake(s: Snake, killer: Snake | null, cause: DeathCause): void {
+  killSnake(s: Snake, killer: Snake | null, cause: DeathCause, foodRatio?: number): void {
     if (!s.alive) return
     s.alive = false
     const h = s.trail[0]
@@ -727,7 +910,7 @@ export class World {
       cause,
     })
     // body turns into a trail of glowing remains
-    const total = s.mass * (killer && killer !== s && killer.cls === VENOM ? classOf(VENOM).killFoodRatio! : F.deathFoodRatio)
+    const total = s.mass * (foodRatio ?? (killer && killer !== s && killer.cls === VENOM ? classOf(VENOM).killFoodRatio! : F.deathFoodRatio))
     const sk = SKINS[s.skin] ?? SKINS[0]
     const r = radiusFor(s.mass)
     const stride = Math.max(1, Math.floor(r / 8))
@@ -755,7 +938,7 @@ export class World {
   }
 
   leaderboard(): Snake[] {
-    return this.snakes.filter((s) => s.alive).sort((a, b) => b.mass - a.mass || a.id - b.id)
+    return this.snakes.filter((s) => s.alive && !s.apex).sort((a, b) => b.mass - a.mass || a.id - b.id)
   }
 }
 

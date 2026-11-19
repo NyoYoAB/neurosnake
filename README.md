@@ -16,6 +16,8 @@ Controls: mouse to steer, hold click / Space / W to boost, E / Shift / right-cli
 
 Biomes: portal gates in the core, thornbrakes (slow) in the Emerald Jungle, deadly crystal pillars in the Crystal Caverns, lava in the Volcanic Rift, whirlpools in the Abyssal Ocean.
 
+Every few minutes the Abyssal Wyrm, a colossal Apex creature, rises from the deep and hunts. Its body kills, but its glowing tail can be bitten: bring it below 40% and it becomes a feast.
+
 Classes: Viper (Dash), Phantom (Phase), Titan (Bulwark), Storm (Surge), Venom (Corrode). Pick one in the menu; tuning lives in `shared/game-config.json`.
 
 ## Online play (local)

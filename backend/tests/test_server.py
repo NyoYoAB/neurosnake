@@ -267,3 +267,27 @@ def test_portal_jump_resends_the_whole_body(client):
         # the same snapshot introduces the snake again with its re-laid body
         assert any(n["id"] == me for n in warped.get("nw", []))
         ws.send_text(json.dumps({"t": "leave"}))
+
+
+def test_apex_is_announced_and_tracked_over_the_socket(client):
+    tok = guest(client, "Hunter")
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"t": "hello", "token": tok, "name": "Hunter", "cls": 2, "mode": "quick"}))
+        json.loads(ws.receive_text())
+        recv_until(ws, lambda m: m.get("t") == "s")
+        room = next(iter(client.app.state.ns.rooms.rooms.values()))
+        room.world.next_apex_tick = room.world.tick + 3  # atomic: the Apex comes now
+        phases: set[str] = set()
+
+        def seen(m):
+            for e in m.get("ev", []):
+                if e["type"] == "apex":
+                    phases.add(e["phase"])
+            return m.get("t") == "s" and "ax" in m and "spawn" in phases
+
+        msg = recv_until(ws, seen)
+        assert {"warn", "spawn"} <= phases
+        apex_id, _x, _y, left, ticks = msg["ax"]
+        assert left == 1 and ticks > 0
+        assert room.world.apex is not None and room.world.apex.id == apex_id
+        ws.send_text(json.dumps({"t": "leave"}))

@@ -177,6 +177,17 @@ export function Hud({ h, onSettings, onAbility, onInstinct, onPick, onMutation }
           {h.mutating}
         </div>
       )}
+      {h.apex && (
+        <div className="apex-bar" data-testid="apex-bar" role="status" aria-label={`${h.apex.name}: ${Math.round(h.apex.left * 100)}% left`}>
+          <div className="apex-name">
+            {h.apex.name} <span>{h.apex.seconds}s</span>
+          </div>
+          <div className="apex-track">
+            <div className="apex-fill" style={{ width: `${Math.max(0, Math.min(1, h.apex.left)) * 100}%` }} />
+            <div className="apex-mark" style={{ left: `${h.apex.slain * 100}%` }} />
+          </div>
+        </div>
+      )}
       {alive && h.inStorm && (
         <div className="storm-warn" data-testid="storm-warn" role="status">
           Energy storm: draining mass

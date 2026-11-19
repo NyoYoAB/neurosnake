@@ -1,5 +1,5 @@
 import { Container, Sprite, Text } from 'pixi.js'
-import { CLASS_COLORS, PHANTOM, lengthFor, radiusFor } from '../sim/config'
+import { CLASS_COLORS, CONFIG, PHANTOM, lengthFor, radiusFor } from '../sim/config'
 import { SKINS } from '../sim/skins'
 import type { Point } from '../sim/world'
 import { hsl, lerpColor, shade } from './color'
@@ -22,6 +22,8 @@ export interface RSnake {
   abilityTicks: number
   mutActive: number
   mutTicks: number
+  /** the Apex creature (drawn as a dark colossus with a golden tail) */
+  apex?: boolean
 }
 
 const MAX_SAMPLES = 260
@@ -148,7 +150,9 @@ export class SnakeView {
 
     const skin = SKINS[s.skin] ?? SKINS[0]
     const stage = s.stage
-    const shimmer = stage >= 5
+    const apex = s.apex
+    const tailFrom = 1 - CONFIG.apex.tailFrac
+    const shimmer = stage >= 5 && !apex
     const band = Math.max(2, Math.round(9 / Math.max(1, spacing / 6)))
     const blink = s.shieldTicks > 0 ? 0.45 + 0.25 * Math.sin(time * 18) : 1
     const mutating = s.mutTicks > 0 ? s.mutActive : -1
@@ -179,6 +183,7 @@ export class SnakeView {
       sp.scale.set((rr * 2.15) / 128)
       let col = skin.colors[Math.floor(si / band) % skin.colors.length]
       if (shimmer) col = lerpColor(col, hsl(((si * 0.012 + time * 0.15) % 1 + 1) % 1, 0.85, 0.65), 0.35)
+      if (apex) col = u >= tailFrom ? lerpColor(0xffc94a, 0xff7a2c, 0.5 + 0.5 * Math.sin(time * 8 - si * 0.4)) : lerpColor(col, 0x2a0b1e, 0.55)
       const wave = 0.86 + 0.14 * Math.sin(si * 0.55 - time * (s.boosting ? 16 : 5))
       sp.tint = shade(col, wave + boostPulse * 0.25)
     }
@@ -197,8 +202,8 @@ export class SnakeView {
       sp.y = p.y
       const gs = (r * (2.6 + stage * 0.35 + boostPulse * 0.8) * (1 - u * 0.5)) / 64
       sp.scale.set(gs)
-      sp.tint = skin.glow
-      sp.alpha = (0.16 + stage * 0.035 + (s.boosting ? 0.18 : 0)) * (highlight ? 1.6 : 1)
+      sp.tint = apex ? (u >= tailFrom ? 0xffc94a : 0xff3b5c) : skin.glow
+      sp.alpha = (0.16 + stage * 0.035 + (s.boosting ? 0.18 : 0)) * (highlight ? 1.6 : 1) * (apex ? 1.5 : 1)
     }
 
     // --- stage anatomy: stripes (2+), armour rings (4+), spines (3+) ---

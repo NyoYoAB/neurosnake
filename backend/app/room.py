@@ -407,6 +407,8 @@ class Room:
             flags = (1 if s.boosting else 0) | (2 if s.shield_ticks > 0 else 0) | (4 if s.ability_ticks > 0 else 0)
             if s.mut_ticks > 0:
                 flags |= 8 if s.mut_active == 0 else 16 if s.mut_active == 1 else 0
+            if s.apex:
+                flags |= 32
             if s.id in p.known_snakes and s.warp_tick != w.tick - 1:
                 sn.append([s.id, _r1(hx), _r1(hy), round(s.angle, 3), round(s.mass, 1), flags])
             else:
@@ -452,7 +454,9 @@ class Room:
             et = e["type"]
             if et == "death":
                 ev.append(_round_event(e))
-            elif et in ("eat", "evolve", "ability", "upgrade", "mutation", "mutate", "warp") and e["id"] in visible:
+            elif et in ("eat", "evolve", "ability", "upgrade", "mutation", "mutate", "warp", "bite") and e["id"] in visible:
+                ev.append(_round_event(e))
+            elif et == "apex":  # arena-wide: everyone hears the Apex come and go
                 ev.append(_round_event(e))
 
         msg: dict[str, Any] = {"t": "s", "k": w.tick, "sn": sn}
@@ -472,6 +476,11 @@ class Room:
         me = p.snake
         msg["you"] = me.id if me is not None and me.alive else None
         msg["fo"] = focus.id if focus is not None else None
+        ap = w.apex
+        if ap is not None and ap.alive:
+            # the Apex is tracked arena-wide (HUD bar, minimap) even when off screen
+            ax, ay = ap.trail[0]
+            msg["ax"] = [ap.id, _r1(ax), _r1(ay), round(ap.mass / w.apex_base, 3), max(0, w.apex_until - w.tick)]
         if w.storms:
             msg["st"] = [[st.id, _r1(st.x), _r1(st.y), round(st.r, 1), st.age, st.life] for st in w.storms]
         if me is not None and me.alive:
