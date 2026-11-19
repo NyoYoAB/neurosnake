@@ -201,3 +201,22 @@ def test_static_frontend_with_cache_headers(tmp_path):
         r = c.get("/assets/app-abc123.js")
         assert "immutable" in r.headers["cache-control"]
         assert c.get("/api/health").json()["ok"]
+
+
+def test_upgrade_offer_and_pick_over_the_socket(client):
+    tok = guest(client, "Evo")
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"t": "hello", "token": tok, "name": "Evo", "mode": "quick"}))
+        assert json.loads(ws.receive_text())["t"] == "welcome"
+        recv_until(ws, lambda m: m.get("t") == "s")
+        # feed our serpent past the Hunter threshold on the server
+        room = next(iter(client.app.state.ns.rooms.rooms.values()))
+        snake = next(p.snake for p in room.players.values() if p.name == "Evo")
+        snake.mass = 61  # an atomic write; the next tick evolves it to Hunter
+        offered = recv_until(ws, lambda m: m.get("t") == "s" and m.get("of"))
+        choice = offered["of"][0]
+        ws.send_text(json.dumps({"t": "up", "i": 0}))
+        got = recv_until(ws, lambda m: m.get("t") == "s" and m["up"][choice] == 1)
+        assert "of" not in got
+        ws.send_text(json.dumps({"t": "up", "i": 9}))  # out of range: rejected by validation
+        ws.send_text(json.dumps({"t": "leave"}))

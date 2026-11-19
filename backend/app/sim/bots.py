@@ -134,6 +134,10 @@ def bot_think(world: World, me: Snake, brain: BotBrain) -> None:
         brain.boost_ticks = 6
     me.boost_input = brain.boost_ticks > 0
 
+    # evolution: bots take the first upgrade offered (offers are already random)
+    if me.offer:
+        me.pick_input = 0
+
     # class ability: simple situational triggers (only fires when off cooldown)
     if me.ability_cd == 0 and me.ability_ticks == 0:
         if me.cls == VIPER:

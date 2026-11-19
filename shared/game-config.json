@@ -116,5 +116,78 @@
       "siphonRatio": 0.6,
       "killFoodRatio": 0.9
     }
-  ]
+  ],
+  "upgrades": [
+    {
+      "id": 0,
+      "key": "swift",
+      "name": "Swift Fins",
+      "desc": "+8% movement speed",
+      "effect": "speed",
+      "amount": 0.08,
+      "max": 3
+    },
+    {
+      "id": 1,
+      "key": "coil",
+      "name": "Coil Muscles",
+      "desc": "+15% turning speed",
+      "effect": "turn",
+      "amount": 0.15,
+      "max": 3
+    },
+    {
+      "id": 2,
+      "key": "maw",
+      "name": "Gravity Maw",
+      "desc": "+35% food reach",
+      "effect": "magnet",
+      "amount": 0.35,
+      "max": 3
+    },
+    {
+      "id": 3,
+      "key": "lungs",
+      "name": "Deep Lungs",
+      "desc": "Boosting burns 20% less mass",
+      "effect": "drain",
+      "amount": 0.2,
+      "max": 2
+    },
+    {
+      "id": 4,
+      "key": "nerve",
+      "name": "Quick Nerve",
+      "desc": "Ability cooldown -15%",
+      "effect": "cooldown",
+      "amount": 0.15,
+      "max": 3
+    },
+    {
+      "id": 5,
+      "key": "scales",
+      "name": "Iron Scales",
+      "desc": "Win head-ons against serpents up to 15% heavier",
+      "effect": "headon",
+      "amount": 0.15,
+      "max": 2
+    },
+    {
+      "id": 6,
+      "key": "glutton",
+      "name": "Glutton",
+      "desc": "Food is worth 12% more",
+      "effect": "food",
+      "amount": 0.12,
+      "max": 2
+    }
+  ],
+  "upgradeChoices": 3,
+  "instinct": {
+    "duration": 4,
+    "cooldown": 18,
+    "range": 1600,
+    "threat": 1.15,
+    "prey": 0.8
+  }
 }

@@ -124,7 +124,10 @@ export function App() {
       )}
       {client && hud && (
         <div className="overlay">
-          <Hud h={hud} onSettings={() => setShowSettings(true)} onAbility={() => client.useAbility()} />
+          <Hud h={hud} onSettings={() => setShowSettings(true)} onAbility={() => client.useAbility()}
+            onInstinct={() => client.useInstinct()}
+            onPick={(i) => client.pickUpgrade(i)}
+          />
           {mode === 'playing' && <TouchControls client={client} />}
           {mode === 'menu' && (
             <Menu

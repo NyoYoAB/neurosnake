@@ -5,7 +5,7 @@ import { LocalSession } from './localSession'
 import { NetSession, type NetStatus } from './net/netSession'
 import { Scene, type Settings } from './render/scene'
 import type { RSnake } from './render/snakeView'
-import { CONFIG, classOf, lengthFor, stageFor, stageName } from './sim/config'
+import { CONFIG, UPGRADES, classOf, lengthFor, stageFor, stageName, upgradeBonus } from './sim/config'
 import type { DeathCause, GameEvent } from './sim/world'
 
 export type GameMode = 'menu' | 'connecting' | 'playing' | 'dead'
@@ -38,6 +38,11 @@ export interface HudState {
   spectating: string | null
   net: NetHud | null
   ability: { cls: number; name: string; ability: string; ready: number; active: boolean; seconds: number }
+  /** evolution upgrades on offer (empty when no choice is pending) */
+  offer: { id: number; key: string; name: string; desc: string; level: number; max: number }[]
+  /** upgrades owned this life */
+  ups: { id: number; key: string; name: string; level: number }[]
+  instinct: { ready: number; active: boolean; seconds: number }
 }
 
 export interface DeathInfo {
@@ -88,6 +93,9 @@ export class GameClient {
   private name = 'Serpent'
   private skin = 0
   private cls = 0
+  /** Predator Instinct timers (performance.now() ms) */
+  private instinctUntil = 0
+  private instinctReadyAt = 0
   private destroyed = false
   private lastKillerId: number | null = null
   best = Number(localStorage.getItem(BEST_KEY) ?? 0)
@@ -155,6 +163,7 @@ export class GameClient {
     this.skin = skin
     this.cls = cls
     this.audio.unlock()
+    this.resetInstinct()
     const p = this.local.spawnPlayer(name, skin, cls)
     this.focusId = p.id
     this.input.targetAngle = p.angle
@@ -173,6 +182,7 @@ export class GameClient {
     this.name = name
     this.skin = skin
     this.cls = cls
+    this.resetInstinct()
     this.audio.unlock()
     const net = new NetSession({
       mode: opts.mode,
@@ -243,8 +253,36 @@ export class GameClient {
     this.input?.triggerAbility()
   }
 
+  /** choose one of the offered evolution upgrades */
+  pickUpgrade(i: number): void {
+    const p = this.session?.player
+    if (this.mode !== 'playing' || !p?.alive || i < 0 || i >= p.offer.length) return
+    p.pickInput = i
+    this.emitHud()
+  }
+
+  /** Predator Instinct: a short sensory burst (client-side; it only shows what you already receive) */
+  useInstinct(): void {
+    const now = performance.now()
+    if (this.mode !== 'playing' || now < this.instinctReadyAt) return
+    this.instinctUntil = now + CONFIG.instinct.duration * 1000
+    this.instinctReadyAt = now + CONFIG.instinct.cooldown * 1000
+    this.audio.instinct()
+    this.emitHud()
+  }
+
+  private resetInstinct(): void {
+    this.instinctUntil = 0
+    this.instinctReadyAt = 0
+  }
+
   private onKey(code: string): void {
     if (this.mode === 'dead' && code === 'Enter') this.respawn()
+    if (this.mode !== 'playing') return
+    if (code === 'KeyR') this.useInstinct()
+    else if (code === 'Digit1' || code === 'Numpad1') this.pickUpgrade(0)
+    else if (code === 'Digit2' || code === 'Numpad2') this.pickUpgrade(1)
+    else if (code === 'Digit3' || code === 'Numpad3') this.pickUpgrade(2)
   }
 
   private frame(dt: number): void {
@@ -293,6 +331,7 @@ export class GameClient {
         focusId: this.focusId,
         myId: me?.alive ? me.id : null,
         lookAngle: this.input.lookAngle,
+        instinct: this.instinctStrength(),
       },
       dt,
     )
@@ -326,6 +365,14 @@ export class GameClient {
     }
   }
 
+  private instinctStrength(): number {
+    if (this.mode !== 'playing') return 0
+    const left = this.instinctUntil - performance.now()
+    if (left <= 0) return 0
+    const total = CONFIG.instinct.duration * 1000
+    return Math.min(1, (total - left) / 250, left / 500)
+  }
+
   private pushFeed(text: string): void {
     this.feed = [...this.feed.slice(-4), { id: ++this.feedId, text, t: performance.now() }]
   }
@@ -336,6 +383,11 @@ export class GameClient {
     for (const e of events) {
       if (e.type === 'eat' && me && e.id === me.id) this.audio.eat(e.value)
       else if (e.type === 'ability' && me && e.id === me.id) this.audio.ability(e.cls)
+      else if (e.type === 'upgrade' && me && e.id === me.id) {
+        this.audio.upgrade()
+        const u = UPGRADES[e.up]
+        if (u) this.pushFeed(`Evolved: ${u.name}`)
+      }
       else if (e.type === 'evolve' && me && e.id === me.id) {
         this.audio.evolve()
         this.banner = { text: stageName(e.stage), sub: 'Evolution reached', t: performance.now() }
@@ -416,7 +468,8 @@ export class GameClient {
     const rk = this.ranking()
     const net = this.net
     const kls = classOf(me?.cls ?? this.cls)
-    const cdTotal = Math.round(kls.cooldown * CONFIG.tickRate)
+    const ups = me?.alive ? me.ups : []
+    const cdTotal = Math.round(kls.cooldown * CONFIG.tickRate * (1 - upgradeBonus(ups, 'cooldown')))
     const cd = me?.alive ? me.abilityCd : 0
     const h: HudState = {
       mode: this.mode,
@@ -444,6 +497,18 @@ export class GameClient {
         ready: cdTotal ? 1 - cd / cdTotal : 1,
         active: !!me?.alive && me.abilityTicks > 0,
         seconds: Math.ceil(cd / CONFIG.tickRate),
+      },
+      offer: me?.alive && this.mode === 'playing'
+        ? me.offer.map((id) => {
+            const u = UPGRADES[id]
+            return { id, key: u.key, name: u.name, desc: u.desc, level: ups[id] ?? 0, max: u.max }
+          })
+        : [],
+      ups: UPGRADES.filter((u) => (ups[u.id] ?? 0) > 0).map((u) => ({ id: u.id, key: u.key, name: u.name, level: ups[u.id] })),
+      instinct: {
+        ready: now >= this.instinctReadyAt ? 1 : 1 - (this.instinctReadyAt - now) / (CONFIG.instinct.cooldown * 1000),
+        active: now < this.instinctUntil,
+        seconds: Math.max(0, Math.ceil((this.instinctReadyAt - now) / 1000)),
       },
     }
     for (const fn of this.listeners) fn(h)

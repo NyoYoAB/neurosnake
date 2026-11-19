@@ -132,6 +132,9 @@ export function botThink(world: World, me: Snake, brain: BotBrain): void {
   else if (me.mass > 25 && currentDanger > 1.2 && rng.next() < 0.25) brain.boostTicks = 6
   me.boostInput = brain.boostTicks > 0
 
+  // --- evolution: bots take the first upgrade offered (offers are already random) ---
+  if (me.offer.length) me.pickInput = 0
+
   // --- class ability: simple situational triggers (only fires when off cooldown) ---
   if (me.abilityCd === 0 && me.abilityTicks === 0) {
     if (me.cls === VIPER) me.abilityInput = hunting

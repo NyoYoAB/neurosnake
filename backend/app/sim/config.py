@@ -65,3 +65,16 @@ VIPER, PHANTOM, TITAN, STORM, VENOM = 0, 1, 2, 3, 4
 
 def class_of(cls: int) -> dict[str, Any]:
     return CLASSES[cls] if 0 <= cls < len(CLASSES) else CLASSES[0]
+
+
+#: evolution upgrades offered at each new stage (mirrors UPGRADES in config.ts)
+UPGRADES: list[dict[str, Any]] = CONFIG["upgrades"]
+UPGRADE_CHOICES: int = CONFIG["upgradeChoices"]
+
+
+def upgrade_bonus(ups: list[int], effect: str) -> float:
+    b = 0.0
+    for u in UPGRADES:
+        if u["effect"] == effect:
+            b += ups[u["id"]] * u["amount"]
+    return b

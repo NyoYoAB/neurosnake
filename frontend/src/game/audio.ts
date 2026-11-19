@@ -126,6 +126,20 @@ export class Audio {
     } else this.tone(180, 0.6, 'sawtooth', 0.04, 140)
   }
 
+  /** Predator Instinct: low heartbeat plus a rising shimmer */
+  instinct(): void {
+    if (!this.ctx) return
+    this.tone(70, 0.18, 'sine', 0.12, 50)
+    this.tone(70, 0.18, 'sine', 0.1, 50, 0.24)
+    this.tone(500, 0.6, 'triangle', 0.035, 1500, 0.05)
+  }
+
+  /** an upgrade was taken */
+  upgrade(): void {
+    if (!this.ctx) return
+    ;[0, 4, 7, 12].forEach((n, i) => this.tone(523 * Math.pow(2, n / 12), 0.25, 'sine', 0.06, undefined, i * 0.05))
+  }
+
   evolve(): void {
     if (!this.ctx) return
     const notes = [0, 7, 12, 16, 19, 24]

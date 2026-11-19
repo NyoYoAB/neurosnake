@@ -4,7 +4,15 @@ import { SKINS } from '../game/sim/skins'
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0')
 
-export function Hud({ h, onSettings, onAbility }: { h: HudState; onSettings: () => void; onAbility: () => void }) {
+interface HudProps {
+  h: HudState
+  onSettings: () => void
+  onAbility: () => void
+  onInstinct: () => void
+  onPick: (i: number) => void
+}
+
+export function Hud({ h, onSettings, onAbility, onInstinct, onPick }: HudProps) {
   const alive = h.mode === 'playing'
   return (
     <>
@@ -105,6 +113,9 @@ export function Hud({ h, onSettings, onAbility }: { h: HudState; onSettings: () 
           <span>
             <span className="kbd">E</span>/<span className="kbd">Shift</span> ability
           </span>
+          <span>
+            <span className="kbd">R</span> instinct
+          </span>
         </div>
       )}
       {alive && (
@@ -123,6 +134,60 @@ export function Hud({ h, onSettings, onAbility }: { h: HudState; onSettings: () 
           <b>{h.ability.ready >= 1 || h.ability.active ? h.ability.ability : h.ability.seconds + 's'}</b>
           <small>{h.ability.name}</small>
         </button>
+      )}
+      {alive && (
+        <button
+          className={'instinct-btn' + (h.instinct.ready >= 1 ? ' ready' : '') + (h.instinct.active ? ' active' : '')}
+          style={{ ['--p' as string]: String(h.instinct.ready) }}
+          data-testid="instinct-btn"
+          aria-label="Predator Instinct"
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            e.preventDefault()
+            onInstinct()
+          }}
+        >
+          <span className="ring" />
+          <b>{h.instinct.ready >= 1 || h.instinct.active ? 'Instinct' : h.instinct.seconds + 's'}</b>
+        </button>
+      )}
+      {alive && h.offer.length > 0 && (
+        <div className="evo-offer" data-testid="evo-offer" role="dialog" aria-label="Choose an evolution">
+          <div className="evo-title">Choose an evolution</div>
+          <div className="evo-cards">
+            {h.offer.map((o, i) => (
+              <button
+                key={o.id}
+                className="evo-card"
+                data-testid={'evo-' + o.key}
+                onPointerDown={(e) => {
+                  e.stopPropagation()
+                  e.preventDefault()
+                  onPick(i)
+                }}
+              >
+                <span className="kbd">{i + 1}</span>
+                <b>{o.name}</b>
+                <small>{o.desc}</small>
+                <span className="lvl">
+                  {Array.from({ length: o.max }, (_, j) => (
+                    <i key={j} className={j < o.level ? 'on' : j === o.level ? 'next' : ''} />
+                  ))}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {alive && h.ups.length > 0 && (
+        <div className="evo-owned" data-testid="evo-owned">
+          {h.ups.map((u) => (
+            <span key={u.id} title={u.name}>
+              {u.name}
+              {u.level > 1 && <b>×{u.level}</b>}
+            </span>
+          ))}
+        </div>
       )}
       {h.mode !== 'menu' && <div className="fps" data-testid="fps">{h.fps} FPS</div>}
     </>

@@ -226,6 +226,12 @@ export class NetSession {
     const a = me.targetAngle
     const changed = Math.abs(a - this.lastSent.a) > 0.015 || me.boostInput !== this.lastSent.b
     const ability = me.abilityInput
+    const pick = me.pickInput
+    if (pick >= 0) {
+      me.pickInput = -1
+      this.send({ t: 'up', i: pick })
+      me.offer = [] // hide the cards at once; the next snapshot confirms
+    }
     if (ability || (changed && now - this.lastSent.t > 33) || now - this.lastSent.t > 500) {
       me.abilityInput = false
       this.send(ability ? { t: 'in', a: Math.round(a * 1000) / 1000, b: me.boostInput, x: true } : { t: 'in', a: Math.round(a * 1000) / 1000, b: me.boostInput })

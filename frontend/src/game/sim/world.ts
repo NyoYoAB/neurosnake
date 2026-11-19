@@ -1,4 +1,4 @@
-import { CONFIG, DT, PHANTOM, STORM, TITAN, VENOM, VIPER, classOf, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor } from './config'
+import { CONFIG, DT, PHANTOM, STORM, TITAN, UPGRADES, VENOM, VIPER, classOf, lengthFor, magnetFor, radiusFor, stageFor, turnRateFor, upgradeBonus } from './config'
 import { Rng, wrapAngle } from './rng'
 import { IdGrid, SpatialHash } from './spatial'
 import { SKINS } from './skins'
@@ -55,6 +55,16 @@ export interface Snake {
   abilityInput: boolean
   /** Storm: devour everything in surge range on this tick */
   surge: boolean
+  /** upgrade counts by upgrade id */
+  ups: number[]
+  /** upgrade ids currently offered (empty when no choice is pending) */
+  offer: number[]
+  /** further offers waiting behind the current one */
+  offersQueued: number
+  /** highest stage reached this life (offers are only granted once per stage) */
+  peakStage: number
+  /** set by the controller: index into offer, -1 for none; consumed every tick */
+  pickInput: number
   dropAcc: number
   stats: SnakeStats
 }
@@ -79,6 +89,7 @@ export type GameEvent =
   | { type: 'evolve'; id: number; stage: number }
   | { type: 'spawn'; id: number }
   | { type: 'ability'; id: number; cls: number }
+  | { type: 'upgrade'; id: number; up: number }
 
 const S = CONFIG.snake
 const F = CONFIG.food
@@ -172,6 +183,11 @@ export class World {
       abilityTicks: 0,
       abilityInput: false,
       surge: false,
+      ups: UPGRADES.map(() => 0),
+      offer: [],
+      offersQueued: 0,
+      peakStage: stageFor(mass),
+      pickInput: -1,
       dropAcc: 0,
       stats: { bornTick: this.tick, maxMass: mass, foodEaten: 0, bestRank: 999 },
     }
@@ -227,7 +243,10 @@ export class World {
     this.inStep = true
     const alive = this.snakes.filter((s) => s.alive)
 
-    for (const s of alive) this.triggerAbility(s)
+    for (const s of alive) {
+      this.handleUpgrade(s)
+      this.triggerAbility(s)
+    }
     for (const s of alive) this.moveSnake(s)
     this.siphon(alive)
     this.rebuildBodyHash(alive)
@@ -244,7 +263,7 @@ export class World {
           // head-on: smaller snake dies, near-equal both die; an active Titan always wins
           const k = hit.killer
           const sT = isActive(s, TITAN), kT = isActive(k, TITAN)
-          const a = s.mass, b = k.mass
+          const a = s.mass * (1 + upgradeBonus(s.ups, 'headon')), b = k.mass * (1 + upgradeBonus(k.ups, 'headon'))
           const sDies = sT ? false : kT ? true : a <= b * 1.05
           const kDies = kT ? false : sT ? true : b <= a * 1.05
           if (sDies) deaths.set(s, hit)
@@ -269,13 +288,42 @@ export class World {
     this.inStep = false
   }
 
+  /** Applies a chosen upgrade and rolls the next pending offer. */
+  private handleUpgrade(s: Snake): void {
+    const pick = s.pickInput
+    s.pickInput = -1
+    if (pick >= 0 && pick < s.offer.length) {
+      const up = s.offer[pick]
+      s.ups[up]++
+      s.offer = []
+      this.emit({ type: 'upgrade', id: s.id, up })
+    }
+    if (s.offer.length === 0 && s.offersQueued > 0) {
+      s.offersQueued--
+      s.offer = this.rollOffer(s)
+    }
+  }
+
+  /** Up to `upgradeChoices` distinct upgrades that are not yet maxed (partial Fisher-Yates). */
+  private rollOffer(s: Snake): number[] {
+    const pool = UPGRADES.filter((u) => s.ups[u.id] < u.max).map((u) => u.id)
+    const n = Math.min(CONFIG.upgradeChoices, pool.length)
+    for (let i = 0; i < n; i++) {
+      const j = this.rng.int(i, pool.length - 1)
+      const t = pool[i]
+      pool[i] = pool[j]
+      pool[j] = t
+    }
+    return pool.slice(0, n)
+  }
+
   /** Starts the class ability when requested and off cooldown. */
   private triggerAbility(s: Snake): void {
     if (s.abilityCd > 0) s.abilityCd--
     if (s.abilityInput && s.abilityCd === 0 && s.abilityTicks === 0) {
       const c = classOf(s.cls)
       s.abilityTicks = Math.round(c.duration * CONFIG.tickRate)
-      s.abilityCd = Math.round(c.cooldown * CONFIG.tickRate)
+      s.abilityCd = Math.round(c.cooldown * CONFIG.tickRate * (1 - upgradeBonus(s.ups, 'cooldown')))
       if (s.cls === STORM) s.surge = true
       this.emit({ type: 'ability', id: s.id, cls: s.cls })
     }
@@ -305,21 +353,21 @@ export class World {
     s.prevX = head.x
     s.prevY = head.y
 
-    const maxTurn = turnRateFor(s.mass) * DT * (s.cls === VIPER ? 1 + classOf(VIPER).turnBonus! : 1)
+    const maxTurn = turnRateFor(s.mass) * DT * (s.cls === VIPER ? 1 + classOf(VIPER).turnBonus! : 1) * (1 + upgradeBonus(s.ups, 'turn'))
     const d = wrapAngle(s.targetAngle - s.angle)
     s.angle = wrapAngle(s.angle + Math.max(-maxTurn, Math.min(maxTurn, d)))
 
     const dash = isActive(s, VIPER)
     s.boosting = !dash && s.boostInput && s.mass > S.boostMinMass
     const speed = S.baseSpeed * (dash ? classOf(VIPER).speedMult! : s.boosting ? S.boostMultiplier : 1)
-    const step = speed * DT
+    const step = speed * DT * (1 + upgradeBonus(s.ups, 'speed'))
     const nx = head.x + Math.cos(s.angle) * step
     const ny = head.y + Math.sin(s.angle) * step
     s.trail.unshift({ x: nx, y: ny })
     s.trailLen += step
 
     if (s.boosting) {
-      const drain = (S.boostDrainBase + s.mass * S.boostDrainPerMass) * DT * (s.cls === TITAN ? classOf(TITAN).boostDrainMult! : 1)
+      const drain = (S.boostDrainBase + s.mass * S.boostDrainPerMass) * DT * (s.cls === TITAN ? classOf(TITAN).boostDrainMult! : 1) * (1 - upgradeBonus(s.ups, 'drain'))
       s.mass = Math.max(S.boostMinMass * 0.9, s.mass - drain)
       s.dropAcc += drain * F.boostDropRatio
       if (s.dropAcc >= 1) {
@@ -395,7 +443,7 @@ export class World {
   private eat(s: Snake): void {
     const h = s.trail[0]
     const r = radiusFor(s.mass)
-    let reach = r + magnetFor(r) * (s.cls === STORM ? classOf(STORM).magnetMult! : 1)
+    let reach = r + magnetFor(r) * (s.cls === STORM ? classOf(STORM).magnetMult! : 1) * (1 + upgradeBonus(s.ups, 'magnet'))
     if (s.surge) {
       reach = Math.max(reach, classOf(STORM).surgeRadius!)
       s.surge = false
@@ -406,9 +454,10 @@ export class World {
       const lim = reach + f.r
       if (dx * dx + dy * dy < lim * lim) eaten.push(f)
     })
+    const worth = 1 + upgradeBonus(s.ups, 'food')
     for (const f of eaten) {
       this.removeFood(f)
-      s.mass += f.value
+      s.mass += f.value * worth
       s.stats.foodEaten += f.value
       this.emit({ type: 'eat', id: s.id, x: f.x, y: f.y, value: f.value, color: f.color, foodId: f.id })
     }
@@ -416,6 +465,10 @@ export class World {
     const st = stageFor(s.mass)
     if (st > s.stage) this.emit({ type: 'evolve', id: s.id, stage: st })
     s.stage = st
+    if (st > s.peakStage) {
+      s.offersQueued += st - s.peakStage
+      s.peakStage = st
+    }
   }
 
   killSnake(s: Snake, killer: Snake | null, cause: DeathCause): void {

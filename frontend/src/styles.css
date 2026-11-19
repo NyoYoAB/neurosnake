@@ -244,3 +244,37 @@ input[type='range'] { accent-color: var(--aurora); width: 140px; }
 @keyframes abilityPulse { to { box-shadow: 0 0 40px var(--cc); } }
 @media (pointer: fine) { .ability-btn { width: 84px; height: 84px; bottom: 34px; } .ability-btn b { font-size: 11.5px; } }
 @media (max-width: 640px) { .ability-btn { left: auto; right: calc(26px + env(safe-area-inset-right, 0px)); bottom: calc(296px + env(safe-area-inset-bottom, 0px)); transform: none; width: 84px; height: 84px; } }
+
+/* ---------- evolution upgrades & Predator Instinct ---------- */
+.evo-offer { position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); display: grid; gap: 8px; justify-items: center; animation: evoIn .35s cubic-bezier(.2,1.4,.4,1); z-index: 5; }
+@keyframes evoIn { from { opacity: 0; transform: translate(-50%, -14px) scale(.96); } }
+.evo-title { font-family: var(--display); font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; color: #ffd76a; text-shadow: 0 0 14px rgba(255, 215, 106, .6); }
+.evo-cards { display: flex; gap: 10px; }
+.evo-card { position: relative; width: 172px; text-align: left; display: grid; gap: 4px; align-content: start; padding: 12px 12px 10px; border-radius: 14px; border: 1px solid rgba(255, 215, 106, .45); background: rgba(12, 10, 30, .82); backdrop-filter: blur(6px); box-shadow: 0 0 24px rgba(255, 215, 106, .15); transition: transform .12s, box-shadow .12s, border-color .12s; touch-action: none; }
+.evo-card:hover { transform: translateY(-3px); border-color: #ffd76a; box-shadow: 0 0 30px rgba(255, 215, 106, .35); }
+.evo-card .kbd { position: absolute; top: 9px; right: 9px; }
+.evo-card b { font-family: var(--display); font-size: 14.5px; color: #ffe39a; letter-spacing: .03em; padding-right: 22px; }
+.evo-card small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.evo-card .lvl { display: flex; gap: 4px; margin-top: 3px; }
+.evo-card .lvl i { width: 16px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .14); }
+.evo-card .lvl i.on { background: #ffd76a; }
+.evo-card .lvl i.next { background: rgba(255, 215, 106, .5); animation: lvlBlink .8s ease-in-out infinite alternate; }
+@keyframes lvlBlink { to { opacity: .35; } }
+.evo-owned { position: fixed; left: 18px; top: 178px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.evo-owned span { font-size: 11px; letter-spacing: .04em; color: #ffe39a; background: rgba(12, 10, 30, .6); border: 1px solid rgba(255, 215, 106, .25); border-radius: 8px; padding: 3px 8px; width: fit-content; }
+.evo-owned b { margin-left: 5px; color: #fff; }
+.instinct-btn { position: fixed; left: calc(50% + 74px); bottom: 46px; width: 64px; height: 64px; border-radius: 50%; border: 0; display: grid; place-content: center; background: rgba(10, 13, 36, .7); color: var(--muted); touch-action: none; --cc: #ff3b5c; }
+.instinct-btn .ring { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--cc) calc(var(--p) * 360deg), rgba(255, 255, 255, .08) 0); -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%); mask: radial-gradient(circle, transparent 58%, #000 60%); pointer-events: none; }
+.instinct-btn b { font-family: var(--display); font-size: 10px; letter-spacing: .06em; }
+.instinct-btn.ready { color: var(--text); box-shadow: 0 0 18px rgba(255, 59, 92, .35); }
+.instinct-btn.active { animation: abilityPulse .5s ease-in-out infinite alternate; }
+@media (pointer: fine) { .instinct-btn { left: calc(50% + 62px); bottom: 44px; width: 56px; height: 56px; } }
+@media (max-width: 640px) {
+  .instinct-btn { left: auto; right: calc(118px + env(safe-area-inset-right, 0px)); bottom: calc(306px + env(safe-area-inset-bottom, 0px)); }
+  .evo-offer { top: auto; bottom: calc(118px + env(safe-area-inset-bottom, 0px)); width: calc(100vw - 20px); }
+  .evo-cards { width: 100%; gap: 6px; }
+  .evo-card { width: auto; flex: 1; padding: 9px 8px 8px; }
+  .evo-card b { font-size: 12.5px; }
+  .evo-card small { font-size: 10.5px; }
+  .evo-owned { top: 168px; left: 10px; }
+}

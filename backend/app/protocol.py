@@ -51,6 +51,13 @@ class Spawn(_Msg):
     cls: int = Field(default=0, ge=0, le=4)
 
 
+class PickUpgrade(_Msg):
+    """Choose one of the evolution upgrades currently offered."""
+
+    t: Literal["up"]
+    i: int = Field(ge=0, le=5)
+
+
 class View(_Msg):
     t: Literal["view"]
     vw: float = Field(ge=200, le=4000)
@@ -66,7 +73,7 @@ class Leave(_Msg):
     t: Literal["leave"]
 
 
-ClientMessage = Annotated[Hello | Input | Spawn | View | Ping | Leave, Field(discriminator="t")]
+ClientMessage = Annotated[Hello | Input | Spawn | PickUpgrade | View | Ping | Leave, Field(discriminator="t")]
 client_message = TypeAdapter(ClientMessage)
 
 PROTOCOL_VERSION = 1
