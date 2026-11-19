@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const PORT = Number(process.env.E2E_PORT ?? 5421)
+// outside the range Vite drifts into when 5420 is busy, so a stray dev server is never mistaken for ours
+const PORT = Number(process.env.E2E_PORT ?? 5431)
 const API_PORT = Number(process.env.E2E_API_PORT ?? 8011)
 const PYTHON = process.env.E2E_PYTHON ?? (process.platform === 'win32' ? '.venv\\Scripts\\python.exe' : '.venv/bin/python')
 
@@ -15,7 +16,11 @@ export default defineConfig({
       command: `${PYTHON} -m uvicorn app.main:app --host 127.0.0.1 --port ${API_PORT}`,
       cwd: '../backend',
       url: `http://127.0.0.1:${API_PORT}/api/health`,
-      env: { NS_SECRET: 'e2e-secret', NS_DATABASE_URL: 'sqlite+aiosqlite:///./e2e.db' },
+      env: {
+        NS_SECRET: 'e2e-secret',
+        NS_DATABASE_URL: 'sqlite+aiosqlite:///./e2e.db',
+        NS_ALLOWED_ORIGINS: `http://localhost:${PORT},http://127.0.0.1:${PORT}`,
+      },
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
     },

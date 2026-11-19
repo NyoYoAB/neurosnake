@@ -294,3 +294,12 @@ input[type='range'] { accent-color: var(--aurora); width: 140px; }
   .mutation-btn { left: auto; right: calc(118px + env(safe-area-inset-right, 0px)); bottom: calc(380px + env(safe-area-inset-bottom, 0px)); width: 84px; }
   .storm-warn { top: 200px; }
 }
+
+/* the Apex: health bar with the slain threshold marked */
+.apex-bar { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); width: min(360px, 60vw); pointer-events: none; text-align: center; }
+.apex-name { font-family: var(--display, inherit); font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: #ffb3c1; text-shadow: 0 0 12px rgba(255, 59, 92, .8); margin-bottom: 5px; }
+.apex-name span { color: #ffc94a; margin-left: 8px; letter-spacing: .08em; }
+.apex-track { position: relative; height: 8px; border-radius: 999px; background: rgba(20, 6, 14, .8); border: 1px solid rgba(255, 59, 92, .55); overflow: hidden; }
+.apex-fill { height: 100%; background: linear-gradient(90deg, #ff3b5c, #ffc94a); box-shadow: 0 0 14px rgba(255, 59, 92, .7); transition: width .25s ease-out; }
+.apex-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; opacity: .85; }
+@media (max-width: 640px) { .apex-bar { top: 64px; } }

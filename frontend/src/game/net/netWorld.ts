@@ -1,6 +1,6 @@
 import { CONFIG, UPGRADES, lengthFor, stageFor } from '../sim/config'
 import { IdGrid } from '../sim/spatial'
-import type { DeathCause, Food, GameEvent, Snake, Storm } from '../sim/world'
+import type { ApexInfo, DeathCause, Food, GameEvent, Snake, Storm } from '../sim/world'
 
 /** Snapshot sent by the server every tick (see backend/app/room.py). */
 export interface Snapshot {
@@ -16,6 +16,8 @@ export interface Snapshot {
   fa?: [number, number, number, number, number, number, number, number][]
   /** energy storms: [id, x, y, r, age, life] */
   st?: [number, number, number, number, number, number][]
+  /** the Apex, arena-wide: [id, x, y, share of arrival mass left, ticks until it leaves] */
+  ax?: [number, number, number, number, number]
   /** your mutation: [held kind or -1, ticks left to use it, running kind or -1, ticks left] */
   mu?: [number, number, number, number]
   fr?: number[]
@@ -79,6 +81,7 @@ export class NetWorld {
   snakes: Snake[] = []
   food = new Map<number, Food>()
   storms: Storm[] = []
+  apex: ApexInfo | null = null
   youId: number | null = null
   focusId: number | null = null
   top: RankEntry[] = []
@@ -173,6 +176,7 @@ export class NetWorld {
       this.grid.remove(id, f.x, f.y)
     }
     this.storms = (m.st ?? []).map(([id, x, y, r, age, life]) => ({ id, x, y, r, age, life, vx: 0, vy: 0 }))
+    this.apex = m.ax ? { id: m.ax[0], x: m.ax[1], y: m.ax[2], left: m.ax[3], ticks: m.ax[4] } : null
     this.tick = m.k
     this.youId = m.you
     this.focusId = m.fo
@@ -238,6 +242,8 @@ export class NetWorld {
       mutInput: false,
       portalCd: 0,
       warpTick: -1,
+      apex: (n.f & 32) !== 0,
+      biteCd: 0,
       dropAcc: 0,
       stats: { bornTick: tick, maxMass: existing?.stats.maxMass ?? n.m, foodEaten: 0, bestRank: 999 },
     }

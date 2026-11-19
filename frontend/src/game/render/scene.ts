@@ -3,7 +3,7 @@ import { CLASS_COLORS, CONFIG, ENERGY_BURST, MUTATIONS, STORM, STORMS, classOf, 
 import { Rng } from '../sim/rng'
 import { TERRAIN } from '../sim/terrain'
 import { SKINS } from '../sim/skins'
-import { FOOD_CRYSTAL, FOOD_FRAGMENT, type Food, type GameEvent, type Storm } from '../sim/world'
+import { FOOD_CRYSTAL, FOOD_FRAGMENT, type Food, type GameEvent, type Storm, type ApexInfo } from '../sim/world'
 import { BIOMES, biomeAt } from './biomes'
 import { lerpColor, shade } from './color'
 import { Particles } from './particles'
@@ -27,6 +27,7 @@ export interface FrameState {
   /** Predator Instinct strength 0..1 (0 = off) */
   instinct?: number
   storms?: Storm[]
+  apex?: ApexInfo | null
 }
 
 export interface Settings {
@@ -224,6 +225,18 @@ export class Scene {
           if (!this.isVisible(x, y, 300)) continue
           this.particles.shockwave(x, y, col, 60)
           if (this.settings.quality > 0) this.particles.burst(x, y, 26, [col, 0xffffff], 240, 3, 0.6)
+        }
+      } else if (e.type === 'bite') {
+        if (this.isVisible(e.x, e.y, 200)) {
+          this.particles.burst(e.x, e.y, 16, [0xffc94a, 0xff3b5c, 0xffffff], 220, 3, 0.5)
+          if (e.id === myId) this.cam.shake = Math.max(this.cam.shake, 5)
+        }
+      } else if (e.type === 'apex' && e.phase === 'slain') {
+        if (this.isVisible(e.x, e.y, 600)) {
+          this.particles.shockwave(e.x, e.y, 0xff3b5c, 420)
+          this.particles.shockwave(e.x, e.y, 0xffc94a, 260)
+          if (this.settings.quality > 0) this.particles.burst(e.x, e.y, 70, [0xff3b5c, 0xffc94a, 0xffffff], 520, 4, 1.1)
+          this.cam.shake = Math.max(this.cam.shake, 22)
         }
       } else if (e.type === 'mutate') {
         if (this.isVisible(e.x, e.y, 400)) {
@@ -643,6 +656,12 @@ export class Scene {
     for (const s of top) {
       const h = s.trail[0]
       g.circle(cx + h.x * k, cy + h.y * k, 2 + Math.min(4, radiusFor(s.mass) / 12)).fill({ color: (SKINS[s.skin] ?? SKINS[0]).glow, alpha: 0.85 })
+    }
+    if (st.apex) {
+      const ax = cx + st.apex.x * k, ay = cy + st.apex.y * k
+      const pulse = 4 + 1.5 * Math.sin(this.time * 6)
+      g.circle(ax, ay, pulse + 3).stroke({ width: 2, color: 0xff3b5c, alpha: 0.9 })
+      g.circle(ax, ay, pulse - 1).fill({ color: 0xff3b5c })
     }
     const me = st.snakes.find((s) => s.id === st.myId && s.alive)
     if (me) {

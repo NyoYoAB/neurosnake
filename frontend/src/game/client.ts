@@ -8,7 +8,7 @@ import type { RSnake } from './render/snakeView'
 import { BIOME_HINTS, BIOME_NAMES } from './sim/biomeHints'
 import { biomeIndex } from './sim/terrain'
 import { CONFIG, MUTATIONS, UPGRADES, classOf, lengthFor, stageFor, stageName, upgradeBonus } from './sim/config'
-import type { DeathCause, GameEvent } from './sim/world'
+import type { ApexInfo, ApexPhase, DeathCause, GameEvent } from './sim/world'
 
 export type GameMode = 'menu' | 'connecting' | 'playing' | 'dead'
 
@@ -55,6 +55,8 @@ export interface HudState {
   storm: boolean
   /** biome under your head */
   biome: string
+  /** the Apex while it roams (null otherwise) */
+  apex: { name: string; left: number; slain: number; seconds: number } | null
 }
 
 export interface DeathInfo {
@@ -377,6 +379,7 @@ export class GameClient {
         lookAngle: this.input.lookAngle,
         instinct: this.instinctStrength(),
         storms: s.world.storms,
+        apex: this.apexInfo(),
       },
       dt,
     )
@@ -434,6 +437,8 @@ export class GameClient {
         if (k) this.pushFeed(`Mutation: ${k.name}! Press F`)
       } else if (e.type === 'mutate' && me && e.id === me.id) this.audio.mutate(e.kind)
       else if (e.type === 'warp' && me && e.id === me.id) this.audio.warp()
+      else if (e.type === 'bite' && me && e.id === me.id) this.audio.bite()
+      else if (e.type === 'apex') this.apexEvent(e.phase, e.by, byId)
       else if (e.type === 'upgrade' && me && e.id === me.id) {
         this.audio.upgrade()
         const u = UPGRADES[e.up]
@@ -479,10 +484,32 @@ export class GameClient {
             const d = Math.hypot(p.x - e.x, p.y - e.y)
             this.audio.distantDeath(Math.max(0, 1 - d / 1400))
           }
-          if (killerName && victimName && e.mass > 150) this.pushFeed(`${killerName} ate ${victimName}`)
+          // the Apex's end has its own announcement
+          if (killerName && victimName && e.mass > 150 && victimName !== CONFIG.apex.name) this.pushFeed(`${killerName} ate ${victimName}`)
         }
       }
     }
+  }
+
+  private apexInfo(): ApexInfo | null {
+    const s = this.session
+    return s instanceof NetSession ? s.world.apex : s.world.apexInfo()
+  }
+
+  private apexEvent(phase: ApexPhase, by: number | null, byId: Map<number, RSnake>): void {
+    const name = CONFIG.apex.name
+    const me = this.session.player
+    if (phase === 'warn') {
+      this.audio.apex()
+      this.banner = { text: 'Apex', sub: `The ${name} rises from the deep`, t: performance.now() }
+      this.pushFeed(`The ${name} is coming: bite its glowing tail, never its body`)
+    } else if (phase === 'slain') {
+      const mine = by != null && me?.alive && by === me.id
+      const who = by != null ? byId.get(by)?.name : undefined
+      this.audio.kill()
+      this.banner = { text: mine ? 'Apex slain' : 'Feast!', sub: mine ? `You brought down the ${name}` : `The ${name} has fallen`, t: performance.now() }
+      this.pushFeed(mine ? `You slew the ${name}!` : who ? `${who} slew the ${name}!` : `The ${name} has fallen!`)
+    } else if (phase === 'leave') this.pushFeed(`The ${name} returns to the deep`)
   }
 
   private ranking(): { top: HudState['leaderboard']; rank: number; total: number } {
@@ -574,6 +601,10 @@ export class GameClient {
       }),
       storm: s.world.storms.length > 0,
       biome: BIOME_NAMES[me?.alive ? biomeIndex(me.trail[0].x, me.trail[0].y) : 0],
+      apex: (() => {
+        const a = this.apexInfo()
+        return a ? { name: CONFIG.apex.name, left: a.left, slain: CONFIG.apex.slainFrac, seconds: Math.ceil(a.ticks / CONFIG.tickRate) } : null
+      })(),
       instinct: {
         ready: now >= this.instinctReadyAt ? 1 : 1 - (this.instinctReadyAt - now) / (CONFIG.instinct.cooldown * 1000),
         active: now < this.instinctUntil,

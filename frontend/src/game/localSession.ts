@@ -53,7 +53,7 @@ export class LocalSession {
   private tick(control: ((s: Snake) => void) | null): GameEvent[] {
     const w = this.world
     // dead bots stay in the list for one tick so death effects can read their bodies
-    if (w.snakes.some((s) => !s.alive && s.isBot)) w.snakes = w.snakes.filter((s) => s.alive || !s.isBot)
+    if (w.snakes.some((s) => !s.alive && s.isBot)) w.snakes = w.snakes.filter((s) => s.alive || (!s.isBot && !s.apex))
     if (this.player?.alive && control) control(this.player)
     for (const s of w.snakes) {
       if (!s.alive || !s.isBot) continue

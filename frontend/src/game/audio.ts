@@ -166,6 +166,21 @@ export class Audio {
     this.tone(1760, 0.45, 'sine', 0.05, 220, 0.12)
   }
 
+  /** the Apex rises: a deep, slow roar */
+  apex(): void {
+    if (!this.ctx) return
+    this.tone(48, 2.2, 'sawtooth', 0.06, 36)
+    this.tone(72, 1.8, 'sine', 0.08, 50, 0.15)
+    this.noise(2, 0.05, 140, 0.5)
+  }
+
+  /** a bite out of the Apex's tail */
+  bite(): void {
+    if (!this.ctx) return
+    this.noise(0.12, 0.09, 900, 1.5)
+    this.tone(140, 0.18, 'square', 0.05, 70)
+  }
+
   /** a storm is forming */
   storm(): void {
     if (!this.ctx) return
