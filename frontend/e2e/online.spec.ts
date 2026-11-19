@@ -59,7 +59,8 @@ test('private arena: create, share the code, a friend joins, leaving removes you
   try {
     await a.goto('/')
     await a.getByTestId('name-input').fill('Alpha')
-    await expect(a.getByTestId('create-arena')).toBeEnabled()
+    // first paint waits for the WebGL client; on a 2-CPU CI runner with software rendering that can take a while
+    await expect(a.getByTestId('create-arena')).toBeEnabled({ timeout: 20_000 })
     await a.getByTestId('create-arena').click()
     await expect(a.getByTestId('hud')).toBeVisible({ timeout: 20_000 })
     const code = (await a.getByTestId('arena-code-live').textContent())!.trim()
@@ -67,7 +68,7 @@ test('private arena: create, share the code, a friend joins, leaving removes you
 
     // the invite link pre-fills the code
     await b.goto(`/?arena=${code}`)
-    await expect(b.getByTestId('arena-code')).toHaveValue(code)
+    await expect(b.getByTestId('arena-code')).toHaveValue(code, { timeout: 20_000 })
     await b.getByTestId('name-input').fill('Bravo')
     await b.getByTestId('join-arena').click()
     await expect(b.getByTestId('hud')).toBeVisible({ timeout: 20_000 })
