@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
+from .cosmetics import allowed_skin
 from .db import Database
 from .protocol import (
     MAX_MESSAGE_BYTES,
@@ -47,6 +48,7 @@ from .security import (
     verify_token_issued,
 )
 from .settings import Settings, get_settings
+from .sim.skins import BASE_SKINS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("neurosnake")
@@ -90,6 +92,16 @@ class AppState:
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
 
+    async def skin_for(self, guest_id: str, skin: int) -> int:
+        """The requested skin if this player owns it (unlockables are checked against the database), else the default."""
+        if skin < BASE_SKINS:
+            return max(0, skin)
+        try:
+            return allowed_skin(skin, await self.db.owned_skins(guest_id))
+        except Exception:
+            log.exception("could not check skins for %s", guest_id)
+            return 0
+
     async def check_token(self, token: str | None) -> str | None:
         """The guest id of a valid, unexpired and unrevoked token, else None."""
         v = verify_token_issued(self.settings.secret, token or "")
@@ -108,7 +120,7 @@ class AppState:
     async def _save(self, guest_id: str, name: str, mode: str, result: dict[str, Any]) -> None:
         try:
             awards = await self.db.record_match(guest_id, name, mode, result)
-            if awards["missions"] or awards["achievements"] or awards["levelUp"]:
+            if awards["missions"] or awards["achievements"] or awards["levelUp"] or awards["skins"]:
                 self.rooms.notify(guest_id, {"t": "award", **awards})
         except Exception:
             log.exception("could not record match for %s", guest_id)
@@ -378,7 +390,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         old = room.players.get(guest_id)
         if old is not None and old.outbox is not None:
             old.outbox.kick()
-        player = room.join(guest_id, hello.name, hello.skin, outbox, hello.vw, hello.vh, hello.cls)
+        skin = await state.skin_for(guest_id, hello.skin)
+        player = room.join(guest_id, hello.name, skin, outbox, hello.vw, hello.vh, hello.cls)
         await ws.send_text(room.welcome(player))
         writer = asyncio.get_running_loop().create_task(_write(outbox, ws))
         left = False
@@ -436,7 +449,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         await _error(ws, "flood", "Too many messages.", 1008)
                         return False
             elif isinstance(msg, Spawn):
-                room.respawn(player, msg.name, msg.skin, msg.cls)
+                room.respawn(player, msg.name, await state.skin_for(player.guest_id, msg.skin), msg.cls)
             elif isinstance(msg, PickUpgrade):
                 if player.input_bucket.allow():
                     room.pick_upgrade(player, msg.i)

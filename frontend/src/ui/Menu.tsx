@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ARENA_CODE, topScores, type Profile, type TopEntry } from '../game/net/api'
 import { CLASSES, CLASS_COLORS } from '../game/sim/config'
-import { SKINS } from '../game/sim/skins'
+import { SKINS, UNLOCKS } from '../game/sim/skins'
 import { SkinPreview } from './SkinPreview'
 import { cleanName, type LocalProfile } from './prefs'
 
@@ -29,11 +29,25 @@ interface Props {
   /** server-side progress (level, history), when known */
   progress: Profile | null
   onHistory: () => void
+  /** skins this player may wear */
+  owned: ReadonlySet<number>
 }
 
-export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings, account, onAccount, progress, onHistory }: Props) {
+export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings, account, onAccount, progress, onHistory, owned }: Props) {
   const [name, setName] = useState(profile.name)
-  const [skin, setSkin] = useState(profile.skin)
+  const [chosen, setSkin] = useState(profile.skin)
+  // a skin chosen earlier may not be owned here (signed out, other device): wear the default instead
+  const skin = owned.has(chosen) ? chosen : 0
+  // a locked skin can be looked at, not worn
+  const [peek, setPeek] = useState<number | null>(null)
+  const shown = peek ?? skin
+  const requirement = (id: number): string => {
+    const u = UNLOCKS.find((x) => x.skin === id)
+    if (!u) return ''
+    if (u.level !== undefined) return `Reach level ${u.level}`
+    const a = progress?.achievements.find((x) => x.key === u.achievement)
+    return a ? `Achievement: ${a.name} (${a.desc.toLowerCase()})` : 'Earn an achievement online'
+  }
   const [cls, setCls] = useState(profile.cls)
   const [code, setCode] = useState(initialCode)
   const [top, setTop] = useState<TopEntry[] | null>(null)
@@ -145,26 +159,44 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
 
         <section className="panel">
           <h2>Choose your skin</h2>
-          <SkinPreview skin={skin} big className="preview" />
-          <div className="skin-name">
-            {SKINS[skin].name}
-            <span>
-              {skin + 1} / {SKINS.length}
-            </span>
+          <SkinPreview skin={shown} big className="preview" />
+          <div className="skin-name" data-testid="skin-name">
+            {SKINS[shown].name}
+            <span>{owned.has(shown) ? `${owned.size} / ${SKINS.length} owned` : requirement(shown)}</span>
           </div>
           <div className="skins" role="radiogroup" aria-label="Skin">
-            {SKINS.map((s) => (
-              <button
-                key={s.id}
-                className={'skin' + (s.id === skin ? ' on' : '')}
-                role="radio"
-                aria-checked={s.id === skin}
-                aria-label={s.name}
-                onClick={() => setSkin(s.id)}
-              >
-                <SkinPreview skin={s.id} />
-              </button>
-            ))}
+            {SKINS.map((s) => {
+              const locked = !owned.has(s.id)
+              return (
+                <button
+                  key={s.id}
+                  className={'skin' + (s.id === skin ? ' on' : '') + (locked ? ' locked' : '') + (s.id === peek ? ' peek' : '')}
+                  role="radio"
+                  aria-checked={s.id === skin}
+                  data-locked={locked}
+                  aria-label={locked ? `${s.name} (locked: ${requirement(s.id)})` : s.name}
+                  title={locked ? requirement(s.id) : s.name}
+                  data-testid={`skin-${s.id}`}
+                  onClick={() => {
+                    if (locked) setPeek(s.id)
+                    else {
+                      setPeek(null)
+                      setSkin(s.id)
+                    }
+                  }}
+                >
+                  <SkinPreview skin={s.id} />
+                  {locked && (
+                    <span className="lock" aria-hidden>
+                      <svg viewBox="0 0 16 16" width="14" height="14">
+                        <path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                        <rect x="3.5" y="7" width="9" height="7" rx="1.5" fill="currentColor" />
+                      </svg>
+                    </span>
+                  )}
+                </button>
+              )
+            })}
           </div>
           {top && top.length > 0 && (
             <div className="top-week" data-testid="top-week">

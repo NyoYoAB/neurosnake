@@ -1,6 +1,6 @@
 import { botThink, makeBrain, type BotBrain } from './sim/bots'
 import { CONFIG, DT } from './sim/config'
-import { BOT_NAMES, SKINS } from './sim/skins'
+import { BASE_SKINS, BOT_NAMES } from './sim/skins'
 import { World, type GameEvent, type Snake } from './sim/world'
 
 /** Offline Solo Survival: the full simulation runs in the browser against algorithmic bots. */
@@ -26,7 +26,7 @@ export class LocalSession {
     let name = free.length ? rng.pick(free) : rng.pick(BOT_NAMES) + ' ' + rng.int(2, 99)
     while (this.usedNames.has(name)) name = rng.pick(BOT_NAMES) + ' ' + rng.int(2, 99)
     this.usedNames.add(name)
-    const s = this.world.spawnSnake(name, rng.int(0, SKINS.length - 1), true, mass ?? CONFIG.snake.startMass + rng.int(0, 40), rng.int(0, 4))
+    const s = this.world.spawnSnake(name, rng.int(0, BASE_SKINS.length - 1), true, mass ?? CONFIG.snake.startMass + rng.int(0, 40), rng.int(0, 4))
     s.shieldTicks = 0
     this.brains.set(s.id, makeBrain(rng))
   }
