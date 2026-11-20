@@ -1,12 +1,11 @@
 import asyncio
 import json
 import sqlite3
-import time
 
 from app.db import Database
 from app.progress import LEVEL_CAP, level_info, match_xp, xp_to_reach
 from app.sim.world import R
-from tests.helpers import guest
+from tests.helpers import guest, profile_after_games
 from tests.test_server import recv_until
 
 
@@ -96,8 +95,7 @@ def test_server_awards_xp_on_death_and_reports_it(client):
         expected = match_xp(r(seconds=60, max_mass=800, kills=2, best_rank=2))
         assert dead["xp"] == expected == 10 + 20 + 30 + 25
         ws.send_text(json.dumps({"t": "leave"}))
-    time.sleep(0.2)
-    prof = client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()
+    prof = profile_after_games(client, tok, 1)
     # the life's XP, plus any daily mission it happened to complete (missions vary per player and day)
     bonus = sum(m["reward"] for m in prof["missions"] if m["done"])
     assert prof["xp"] == expected + bonus
