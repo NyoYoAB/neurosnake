@@ -220,52 +220,59 @@ test('progression: an online life earns server XP, shown on death and in the mat
 
 test('friends: add by username, accept, see them playing and join their arena', async ({ browser, isMobile }) => {
   test.skip(!!isMobile, 'desktop flow')
-  test.setTimeout(120_000)
+  // two browsers on a GPU-less CI runner: every menu renders a live arena, so keep only one page busy at a time
+  test.setTimeout(180_000)
   const tag = Math.random().toString(36).slice(2, 8)
   const users = { a: `fa${tag}`, b: `fb${tag}` }
   const ctxA = await browser.newContext()
   const ctxB = await browser.newContext()
   const a = await ctxA.newPage()
   const b = await ctxB.newPage()
+  // the account and session live in the context's storage, so a parked page loses nothing
+  const park = (page: typeof a) => page.goto('about:blank')
+  const createAccount = async (page: typeof a, user: string) => {
+    await page.goto('/')
+    await expect(page.getByTestId('play-quick')).toBeEnabled({ timeout: 30_000 })
+    await page.getByTestId('account-btn').click()
+    await page.getByTestId('tab-create').click()
+    await page.getByTestId('account-username').fill(user)
+    await page.getByTestId('account-password').fill('friendly-passphrase')
+    await page.getByTestId('account-submit').click()
+    await expect(page.getByTestId('account-name')).toHaveText(user, { timeout: 20_000 })
+    await page.keyboard.press('Escape')
+  }
   try {
-    for (const [page, user] of [
-      [a, users.a],
-      [b, users.b],
-    ] as const) {
-      await page.goto('/')
-      await expect(page.getByTestId('play-quick')).toBeEnabled({ timeout: 20_000 })
-      await page.getByTestId('account-btn').click()
-      await page.getByTestId('tab-create').click()
-      await page.getByTestId('account-username').fill(user)
-      await page.getByTestId('account-password').fill('friendly-passphrase')
-      await page.getByTestId('account-submit').click()
-      await expect(page.getByTestId('account-name')).toHaveText(user)
-      await page.keyboard.press('Escape')
-    }
+    await createAccount(b, users.b)
+    await park(b)
 
     // A asks B
+    await createAccount(a, users.a)
     await a.getByTestId('friends-btn').click()
     await a.getByTestId('friend-name').fill(users.b)
     await a.getByTestId('friend-add').click()
-    await expect(a.getByTestId('friend-msg')).toContainText(`Request sent to ${users.b}`)
-    await expect(a.getByTestId('friend-outgoing')).toContainText(users.b)
+    await expect(a.getByTestId('friend-msg')).toContainText(`Request sent to ${users.b}`, { timeout: 20_000 })
+    await expect(a.getByTestId('friend-outgoing')).toContainText(users.b, { timeout: 20_000 })
+    await park(a)
 
-    // B sees the request (badge after the menu refreshes) and accepts
-    await b.reload()
-    await expect(b.getByTestId('friends-btn')).toContainText('1', { timeout: 20_000 })
+    // B sees the request on the menu badge and accepts
+    await b.goto('/')
+    await expect(b.getByTestId('friends-btn')).toContainText('1', { timeout: 30_000 })
     await b.getByTestId('friends-btn').click()
     await b.getByTestId(`accept-${users.a}`).click()
-    await expect(b.getByTestId(`friend-${users.a}`)).toBeVisible()
+    await expect(b.getByTestId(`friend-${users.a}`)).toBeVisible({ timeout: 15_000 })
     await b.keyboard.press('Escape')
 
     // B plays; A sees it and follows into the same arena
     await b.getByTestId('play-quick').click()
-    await expect(b.getByTestId('hud')).toBeVisible({ timeout: 20_000 })
+    await expect(b.getByTestId('hud')).toBeVisible({ timeout: 30_000 })
     const room = await b.evaluate(() => (window as any).__neurosnake.net.room) // eslint-disable-line @typescript-eslint/no-explicit-any
-    await expect(a.getByTestId(`friend-${users.b}`)).toContainText('In Quick Play', { timeout: 20_000 })
+    await a.goto('/')
+    await expect(a.getByTestId('play-quick')).toBeEnabled({ timeout: 30_000 })
+    await a.getByTestId('friends-btn').click()
+    await expect(a.getByTestId(`friend-${users.b}`)).toContainText('In Quick Play', { timeout: 30_000 })
     await a.getByTestId(`join-${users.b}`).click()
-    await expect(a.getByTestId('hud')).toBeVisible({ timeout: 20_000 })
-    await expect.poll(() => a.evaluate(() => (window as any).__neurosnake.net?.room)).toBe(room) // eslint-disable-line @typescript-eslint/no-explicit-any
+    await expect(a.getByTestId('hud')).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => a.evaluate(() => (window as any).__neurosnake.net?.room), { timeout: 15_000 }).toBe(room) // eslint-disable-line @typescript-eslint/no-explicit-any
   } finally {
     await ctxA.close()
     await ctxB.close()

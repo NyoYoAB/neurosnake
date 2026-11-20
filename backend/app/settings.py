@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     trust_proxy: bool = False
     #: seconds an empty private room stays open
     private_room_ttl_s: float = 120.0
+    #: bearer token Prometheus must send to read /metrics. Unset: open in development, disabled (404) in production.
+    metrics_token: str = ""
 
     @property
     def origins(self) -> set[str]:
