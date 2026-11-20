@@ -238,3 +238,45 @@ export function cachedSkins(): number[] {
 export function cacheSkins(ids: number[]): void {
   localStorage.setItem(SKINS_KEY, JSON.stringify(ids))
 }
+
+// ---------------- friends (accounts only) ----------------
+export interface Presence {
+  mode: 'quick' | 'private'
+  code: string
+}
+
+export interface FriendEntry {
+  username: string
+  level: number
+  /** where an accepted friend is playing right now (null when offline) */
+  presence?: Presence | null
+}
+
+export interface FriendLists {
+  friends: FriendEntry[]
+  incoming: FriendEntry[]
+  outgoing: FriendEntry[]
+}
+
+function authed(): Record<string, string> {
+  const token = storedToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+export function friendsList(): Promise<FriendLists> {
+  return call('/api/friends', { headers: authed() })
+}
+
+/** 'sent', or 'accepted' when they had already asked you. */
+export async function friendRequest(username: string): Promise<'sent' | 'accepted'> {
+  return (await call<{ result: 'sent' | 'accepted' }>('/api/friends/request', json({ username }, storedToken()))).result
+}
+
+export async function friendAccept(username: string): Promise<void> {
+  await call('/api/friends/accept', json({ username }, storedToken()))
+}
+
+/** Unfriend, decline or cancel. */
+export async function friendRemove(username: string): Promise<void> {
+  await call('/api/friends/remove', json({ username }, storedToken()))
+}

@@ -32,9 +32,31 @@ interface Props {
   onHistory: () => void
   /** skins this player may wear */
   owned: ReadonlySet<number>
+  onFriends: () => void
+  /** friend requests waiting for an answer */
+  friendRequests: number
 }
 
-export function Menu({ profile, best, server, initialCode, busy, error, onSolo, onQuick, onCreate, onJoin, onSettings, account, onAccount, progress, onHistory, owned }: Props) {
+export function Menu({
+  profile,
+  best,
+  server,
+  initialCode,
+  busy,
+  error,
+  onSolo,
+  onQuick,
+  onCreate,
+  onJoin,
+  onSettings,
+  account,
+  onAccount,
+  progress,
+  onHistory,
+  owned,
+  onFriends,
+  friendRequests,
+}: Props) {
   const [name, setName] = useState(profile.name)
   const [chosen, setSkin] = useState(profile.skin)
   // a skin chosen earlier may not be owned here (signed out, other device): wear the default instead
@@ -122,7 +144,12 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
 
           <div className="stats-mini">
             {progress && (
-              <button className="level-chip" onClick={onHistory} data-testid="level-chip" aria-label={`Level ${progress.level}: open your progress and match history`}>
+              <button
+                className="level-chip"
+                onClick={onHistory}
+                data-testid="level-chip"
+                aria-label={`Level ${progress.level}: open your progress and match history`}
+              >
                 <b>
                   Lv {progress.level}
                   <small className="chip-missions" data-testid="chip-missions">
@@ -135,14 +162,33 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
               </button>
             )}
             <div>
-              <b data-testid="best-mass">{best.toLocaleString()}</b>Personal best mass
+              <b data-testid="best-mass">{best.toLocaleString()}</b>Best mass
             </div>
-            <button className="btn account-btn" onClick={onAccount} data-testid="account-btn" style={{ marginLeft: 'auto' }} title={account ? 'Account' : 'Sign in to keep your progress across devices'}>
-              {account ? <>@{account}</> : 'Sign in'}
-            </button>
-            <button className="btn" onClick={onSettings} data-testid="open-settings">
-              Settings
-            </button>
+            <div className="menu-actions">
+              <button
+                className="btn account-btn"
+                onClick={onAccount}
+                data-testid="account-btn"
+                title={account ? 'Account' : 'Sign in to keep your progress across devices'}
+              >
+                {account ? <>@{account}</> : 'Sign in'}
+              </button>
+              <button
+                className="btn friends-btn"
+                onClick={onFriends}
+                data-testid="friends-btn"
+                aria-label={friendRequests ? `Friends, ${friendRequests} new requests` : 'Friends'}
+              >
+                Friends
+                {friendRequests > 0 && <span className="badge">{friendRequests}</span>}
+              </button>
+              <button className="btn icon-btn" onClick={onSettings} data-testid="open-settings" aria-label="Settings" title="Settings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+                </svg>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -217,19 +263,19 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
 
         <section className="howto">
           <div className="tip">
-            <b>Steer</b>Move the mouse, use <span className="kbd">A</span> <span className="kbd">D</span> /
-            arrows, or drag on touch screens.
+            <b>Steer</b>Move the mouse, use <span className="kbd">A</span> <span className="kbd">D</span> / arrows, or drag on touch
+            screens.
           </div>
           <div className="tip">
-            <b>Boost</b>Hold click, <span className="kbd">Space</span> or <span className="kbd">W</span>. Boosting
-            burns mass and leaves a glowing trail.
+            <b>Boost</b>Hold click, <span className="kbd">Space</span> or <span className="kbd">W</span>. Boosting burns mass and leaves a
+            glowing trail.
           </div>
           <div className="tip">
             <b>Eliminate</b>Make rivals crash their head into your body. Their remains are a feast.
           </div>
           <div className="tip">
-            <b>Ability</b>Press <span className="kbd">E</span>, <span className="kbd">Shift</span> or right-click (or tap
-            the ability button) to unleash your class power. Grow through five evolution stages.
+            <b>Ability</b>Press <span className="kbd">E</span>, <span className="kbd">Shift</span> or right-click (or tap the ability
+            button) to unleash your class power. Grow through five evolution stages.
           </div>
         </section>
 

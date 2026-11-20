@@ -66,6 +66,10 @@ class Credentials(BaseModel):
     password: str = Field(max_length=256)
 
 
+class FriendName(BaseModel):
+    username: str = Field(min_length=1, max_length=32)
+
+
 class PasswordChange(BaseModel):
     current: str = Field(max_length=256)
     new: str = Field(max_length=256)
@@ -82,6 +86,7 @@ class AppState:
         self.room_limiter = IpLimiter(rate=6 / 60, burst=6)
         #: account endpoints per IP, and failed sign-ins per username (5, then one every 3 minutes)
         self.auth_limiter = IpLimiter(rate=10 / 60, burst=10)
+        self.friend_limiter = IpLimiter(rate=1, burst=30)
         self.login_failures = IpLimiter(rate=1 / 180, burst=5)
         #: guest id -> unix time before which its tokens are revoked (0: none / no account)
         self.sessions_after: dict[str, int] = {}
@@ -293,6 +298,60 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await state.db.set_password(gid, await asyncio.to_thread(hash_password, body.new), now)
         state.sessions_after[gid] = now
         return {"token": sign_token(settings.secret, gid, now)}
+
+    # ---------- friends (accounts only) ----------
+    async def account_of(request: Request) -> str:
+        gid = await bearer_guest(request)
+        if not state.friend_limiter.allow(client_ip(request)):
+            raise HTTPException(429, "Too many requests. Wait a moment.")
+        if await state.db.get_account(gid) is None:
+            raise HTTPException(403, "Friends need an account: sign in or create one first.")
+        return gid
+
+    @app.get("/api/friends")
+    async def friends_list(request: Request) -> dict[str, Any]:
+        gid = await account_of(request)
+        out: dict[str, list[dict[str, Any]]] = {"friends": [], "incoming": [], "outgoing": []}
+        for f in await state.db.friends(gid):
+            entry = {"username": f["username"], "level": f["level"]}
+            if f["status"] == "ok":
+                # only accepted friends see where you are playing
+                entry["presence"] = state.rooms.presence(f["id"])
+                out["friends"].append(entry)
+            else:
+                out["incoming" if f["status"] == "in" else "outgoing"].append(entry)
+        out["friends"].sort(key=lambda e: (e["presence"] is None, e["username"].lower()))
+        return out
+
+    @app.post("/api/friends/request")
+    async def friends_request(body: FriendName, request: Request) -> dict[str, str]:
+        gid = await account_of(request)
+        result = await state.db.friend_request(gid, body.username)
+        errors = {
+            "not_found": (404, "No account with that username."),
+            "self": (422, "That is you."),
+            "already": (409, "You are already friends."),
+            "pending": (409, "A request is already waiting."),
+            "limit": (409, "Friend list full (100 friends, 20 pending requests)."),
+        }
+        if result in errors:
+            code, msg = errors[result]
+            raise HTTPException(code, msg)
+        return {"result": result}
+
+    @app.post("/api/friends/accept")
+    async def friends_accept(body: FriendName, request: Request) -> dict[str, bool]:
+        gid = await account_of(request)
+        if not await state.db.friend_accept(gid, body.username):
+            raise HTTPException(404, "No request from that player.")
+        return {"ok": True}
+
+    @app.post("/api/friends/remove")
+    async def friends_remove(body: FriendName, request: Request) -> dict[str, bool]:
+        gid = await account_of(request)
+        if not await state.db.friend_remove(gid, body.username):
+            raise HTTPException(404, "Not on your list.")
+        return {"ok": True}
 
     @app.get("/api/leaderboard")
     async def leaderboard(period: str = "season", authorization: str | None = Header(default=None)) -> dict[str, Any]:

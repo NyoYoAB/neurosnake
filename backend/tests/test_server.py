@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.security import clean_name, new_room_code, sign_token, valid_room_code, verify_token
 from app.settings import Settings
-from tests.helpers import SECRET, guest
+from tests.helpers import SECRET, guest, profile_after_games
 
 
 def recv_until(ws, pred, limit: int = 200):
@@ -117,8 +117,7 @@ def test_quick_play_snapshots_input_and_death(client):
         ws.send_text(json.dumps({"t": "in", "a": "NaN"}))
         ws.send_text(json.dumps({"t": "leave"}))
     # the result was recorded
-    time.sleep(0.2)
-    prof = client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()
+    prof = profile_after_games(client, tok, 1)
     assert prof["games"] == 1
 
 
