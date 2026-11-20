@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import metrics
 from .progress import match_xp
 from .security import TokenBucket, clean_name
 from .sim.bots import BotBrain, bot_think, make_brain
@@ -60,6 +61,7 @@ class Outbox:
             while not self.q.empty():
                 self.q.get_nowait()
             self.overflowed = True
+            metrics.inc("neurosnake_outbox_overflows_total")
             return False
 
     async def run(self) -> None:
@@ -273,7 +275,10 @@ class Room:
             while not self.closed:
                 t0 = time.perf_counter()
                 self.tick()
-                self.tick_ms = self.tick_ms * 0.95 + (time.perf_counter() - t0) * 1000 * 0.05
+                spent = time.perf_counter() - t0
+                self.tick_ms = self.tick_ms * 0.95 + spent * 1000 * 0.05
+                if spent > DT:
+                    metrics.inc("neurosnake_tick_overruns_total", f'mode="{self.mode}"')
                 next_t += DT
                 delay = next_t - loop.time()
                 if delay < -0.5:

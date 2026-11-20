@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
+from . import metrics
 from .cosmetics import allowed_skin
 from .db import Database
 from .protocol import (
@@ -50,6 +51,7 @@ from .security import (
     verify_token_issued,
 )
 from .settings import Settings, get_settings
+from .sim.config import DT
 from .sim.skins import BASE_SKINS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -91,8 +93,6 @@ class AppState:
         #: guest id -> unix time before which its tokens are revoked (0: none / no account)
         self.sessions_after: dict[str, int] = {}
         self.started = time.time()
-        self.connections_total = 0
-        self.rejected_total = 0
 
     def on_result(self, guest_id: str, name: str, mode: str, result: dict[str, Any]) -> None:
         task = asyncio.get_running_loop().create_task(self._save(guest_id, name, mode, result))
@@ -127,9 +127,11 @@ class AppState:
     async def _save(self, guest_id: str, name: str, mode: str, result: dict[str, Any]) -> None:
         try:
             awards = await self.db.record_match(guest_id, name, mode, result)
+            metrics.inc("neurosnake_lives_recorded_total", f'mode="{mode}"')
             if awards["missions"] or awards["achievements"] or awards["levelUp"] or awards["skins"]:
                 self.rooms.notify(guest_id, {"t": "award", **awards})
         except Exception:
+            metrics.inc("neurosnake_record_errors_total")
             log.exception("could not record match for %s", guest_id)
 
 
@@ -161,6 +163,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
         response = await call_next(request)
+        metrics.inc("neurosnake_http_requests_total", f'status="{response.status_code // 100}xx"')
         h = response.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("Referrer-Policy", "no-referrer")
@@ -388,41 +391,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "players": sum(r.humans for r in state.rooms.rooms.values()),
         }
 
-    @app.get("/metrics", response_class=PlainTextResponse)
-    async def metrics() -> str:
-        rooms = list(state.rooms.rooms.values())
-        lines = [
-            "# TYPE neurosnake_rooms gauge",
-            f"neurosnake_rooms {len(rooms)}",
-            "# TYPE neurosnake_players gauge",
-            f"neurosnake_players {sum(r.humans for r in rooms)}",
-            "# TYPE neurosnake_connections_total counter",
-            f"neurosnake_connections_total {state.connections_total}",
-            "# TYPE neurosnake_rejected_total counter",
-            f"neurosnake_rejected_total {state.rejected_total}",
-            "# TYPE neurosnake_tick_ms gauge",
-        ]
-        for r in rooms:
-            lines.append(f'neurosnake_tick_ms{{mode="{r.mode}"}} {r.tick_ms:.3f}')
-        lines.append("# TYPE neurosnake_uptime_seconds gauge")
-        lines.append(f"neurosnake_uptime_seconds {time.time() - state.started:.0f}")
-        return "\n".join(lines) + "\n"
+    @app.get("/metrics", response_class=PlainTextResponse, include_in_schema=False)
+    async def metrics_endpoint(authorization: str | None = Header(default=None)) -> PlainTextResponse:
+        if settings.metrics_token:
+            if not metrics.authorized(settings.metrics_token, authorization):
+                return PlainTextResponse("unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        elif settings.is_production:
+            # no token configured: never expose server internals on a public deployment
+            raise HTTPException(404, "Not Found")
+        body = metrics.render(state.rooms.rooms.values(), state.started, round(DT * 1000, 3), app.version)
+        return PlainTextResponse(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
     # ---------------- game socket ----------------
     @app.websocket("/ws")
     async def game_socket(ws: WebSocket) -> None:
         origin = ws.headers.get("origin")
         if "*" not in settings.origins and origin is not None and origin not in settings.origins:
-            state.rejected_total += 1
+            metrics.inc("neurosnake_rejected_total")
             await ws.close(code=4003, reason="origin not allowed")
             return
         ip = client_ip(ws)
         if state.conns_per_ip[ip] >= settings.max_conns_per_ip:
-            state.rejected_total += 1
+            metrics.inc("neurosnake_rejected_total")
             await ws.close(code=4029, reason="too many connections")
             return
         state.conns_per_ip[ip] += 1
-        state.connections_total += 1
+        metrics.inc("neurosnake_connections_total")
         try:
             await ws.accept()
             await _session(ws)
@@ -516,6 +510,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 msg = client_message.validate_json(raw)
             except ValidationError:
+                metrics.inc("neurosnake_invalid_messages_total")
                 player.abuse += 5
                 if player.abuse > 50:
                     await _error(ws, "protocol", "Too many invalid messages.", 1008)

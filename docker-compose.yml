@@ -1,6 +1,8 @@
 # Production-like stack: game server + PostgreSQL.
 #   cp .env.example .env   # then set NS_SECRET and POSTGRES_PASSWORD
 #   docker compose up --build
+# Optional monitoring (Prometheus + Grafana on 127.0.0.1:3000); also set NS_METRICS_TOKEN and GRAFANA_ADMIN_PASSWORD:
+#   docker compose --profile monitoring up -d --build
 services:
   game:
     build: .
@@ -11,6 +13,8 @@ services:
       NS_DATABASE_URL: postgresql+asyncpg://neurosnake:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/neurosnake
       NS_ALLOWED_ORIGINS: ${NS_ALLOWED_ORIGINS:-http://localhost:8000}
       NS_TRUST_PROXY: ${NS_TRUST_PROXY:-false}
+      # /metrics needs this bearer token; without it, metrics are off in production
+      NS_METRICS_TOKEN: ${NS_METRICS_TOKEN:-}
     depends_on:
       db:
         condition: service_healthy
@@ -33,5 +37,71 @@ services:
       retries: 10
     restart: unless-stopped
 
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: [monitoring]
+    # refuse to start without the scrape token, instead of silently scraping a 404
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        [ -s /run/secrets/metrics_token ] || { echo 'Set NS_METRICS_TOKEN in .env for the monitoring profile' >&2; exit 1; };
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=30d
+    volumes:
+      - ./deploy/prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
+    secrets: [metrics_token]
+    depends_on: [game]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    profiles: [monitoring]
+    # local only: reach it through an SSH tunnel (ssh -L 3000:localhost:3000 your-server)
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        [ -s /run/secrets/grafana_admin_password ] || { echo 'Set GRAFANA_ADMIN_PASSWORD in .env for the monitoring profile' >&2; exit 1; };
+        exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/neurosnake.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    secrets: [grafana_admin_password]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+secrets:
+  metrics_token:
+    environment: NS_METRICS_TOKEN
+  grafana_admin_password:
+    environment: GRAFANA_ADMIN_PASSWORD
+
 volumes:
   pgdata:
+  promdata:
+  grafanadata:

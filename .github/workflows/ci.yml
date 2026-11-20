@@ -44,6 +44,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Alert rules (promtool unit tests)
+        run: |
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.16.0 check rules alerts.yml
+          docker run --rm -v "$PWD/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.16.0 test rules alerts.test.yml
       - name: Build and start the production stack (game + PostgreSQL)
         run: docker compose up -d --build --wait
         env:
@@ -57,11 +61,50 @@ jobs:
           curl -fsSI http://localhost:8000/ | grep -i "content-security-policy"
           curl -fsS -X POST -H 'Content-Type: application/json' -d '{"name":"ci"}' http://localhost:8000/api/guest | grep -q token
           curl -fsS "http://localhost:8000/api/leaderboard?period=all" | grep -q entries
-      - if: always()
-        run: docker compose logs --no-color | tail -100
+          # production without NS_METRICS_TOKEN: metrics are not served
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/metrics)" = 404
+      - name: Start the monitoring profile (Prometheus + Grafana)
+        run: docker compose --profile monitoring up -d --build --wait
         env:
           NS_SECRET: ci-only-secret
           POSTGRES_PASSWORD: ci-only-password
+          NS_METRICS_TOKEN: ci-only-metrics-token
+          GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
+      - name: Monitoring smoke test
+        env:
+          NS_SECRET: ci-only-secret
+          POSTGRES_PASSWORD: ci-only-password
+          NS_METRICS_TOKEN: ci-only-metrics-token
+          GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
+        run: |
+          set -e
+          # the scrape token is required
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/metrics)" = 401
+          curl -fsS -H "Authorization: Bearer $NS_METRICS_TOKEN" http://localhost:8000/metrics | grep -q 'neurosnake_players{mode="quick"}'
+          docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+          prom() { docker compose exec -T prometheus wget -qO- "http://localhost:9090$1"; }
+          # Prometheus scrapes the game with the token (target up), and loaded the alert rules
+          for i in $(seq 1 30); do
+            if prom '/api/v1/query?query=up%7Bjob%3D%22neurosnake%22%7D' | grep -q '"1"\]'; then up=1; break; fi
+            sleep 2
+          done
+          test "$up" = 1 || { prom /api/v1/targets; exit 1; }
+          prom /api/v1/rules | grep -q NeuroSnakeDown
+          # Grafana: provisioned datasource and dashboard, a query through it, and no anonymous access
+          G=http://127.0.0.1:3000
+          curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" $G/api/datasources/uid/prometheus/health | grep -q '"status":"OK"'
+          curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" $G/api/dashboards/uid/neurosnake-ops | grep -q '"title":"NeuroSnake operations"'
+          curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" -H 'Content-Type: application/json' $G/api/ds/query \
+            -d '{"from":"now-5m","to":"now","queries":[{"refId":"A","datasource":{"uid":"prometheus"},"expr":"neurosnake_tick_budget_ms","instant":true}]}' \
+            | grep -q '"status":200'
+          test "$(curl -s -o /dev/null -w '%{http_code}' $G/api/dashboards/uid/neurosnake-ops)" = 401
+      - if: always()
+        run: docker compose --profile monitoring logs --no-color | tail -150
+        env:
+          NS_SECRET: ci-only-secret
+          POSTGRES_PASSWORD: ci-only-password
+          NS_METRICS_TOKEN: ci-only-metrics-token
+          GRAFANA_ADMIN_PASSWORD: ci-only-grafana-password
 
   frontend:
     runs-on: ubuntu-latest

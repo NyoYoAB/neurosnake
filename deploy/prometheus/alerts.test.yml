@@ -1,0 +1,94 @@
+# promtool test rules deploy/prometheus/alerts.test.yml  (run in CI)
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: server down for two minutes fires; a short blip does not
+    interval: 15s
+    input_series:
+      - series: 'up{job="neurosnake", instance="game:8000"}'
+        values: "1 1 0 0 0 0 0 0 0 0 0 0 0 0"
+      - series: 'up{job="neurosnake", instance="blip:8000"}'
+        values: "1 0 0 1 1 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NeuroSnakeDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: NeuroSnakeDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: neurosnake, instance: "game:8000" }
+            exp_annotations:
+              summary: The game server is not answering metrics scrapes.
+              description: Check `docker compose ps` and `docker compose logs game`. A 401 or 404 means NS_METRICS_TOKEN differs between the game and Prometheus.
+
+  - name: slow ticks fire per mode once above 60% of the budget for five minutes
+    interval: 1m
+    input_series:
+      - series: 'neurosnake_tick_ms_max{job="neurosnake", instance="game:8000", mode="quick"}'
+        values: "35x10"
+      - series: 'neurosnake_tick_ms_max{job="neurosnake", instance="game:8000", mode="private"}'
+        values: "5x10"
+      - series: 'neurosnake_tick_budget_ms{job="neurosnake", instance="game:8000"}'
+        values: "50x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NeuroSnakeTickSlow
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: NeuroSnakeTickSlow
+        exp_alerts:
+          - exp_labels: { severity: warning, mode: quick }
+            exp_annotations:
+              summary: quick arenas use 70% of the tick budget.
+              description: The slowest arena is close to its time budget per tick. Lower NS_QUICK_ROOM_SNAKES or NS_MAX_ROOMS, or give the server more CPU.
+
+  - name: late ticks above 30 a minute fire
+    interval: 1m
+    input_series:
+      # +60 late ticks every minute
+      - series: 'neurosnake_tick_overruns_total{job="neurosnake", instance="game:8000", mode="quick"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: NeuroSnakeTickOverruns
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: 60 late simulation ticks per minute.
+              description: Ticks are taking longer than the tick interval, so the game runs slow for everyone in those arenas.
+
+  - name: any failed save fires; none does not
+    interval: 1m
+    input_series:
+      - series: 'neurosnake_record_errors_total{job="neurosnake", instance="game:8000"}'
+        values: "0 0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NeuroSnakeResultsNotSaved
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: NeuroSnakeResultsNotSaved
+        exp_alerts:
+          - exp_labels: { severity: critical, job: neurosnake, instance: "game:8000" }
+            exp_annotations:
+              summary: Lives could not be stored in the database.
+              description: Progress, missions and the leaderboard are not being updated. Check the database and `docker compose logs game`.
+
+  - name: more than 5% server errors fires
+    interval: 1m
+    input_series:
+      - series: 'neurosnake_http_requests_total{job="neurosnake", instance="game:8000", status="2xx"}'
+        values: "0+90x20"
+      - series: 'neurosnake_http_requests_total{job="neurosnake", instance="game:8000", status="5xx"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: NeuroSnakeServerErrors
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: 10% of HTTP responses are server errors.
+              description: Check `docker compose logs game` for tracebacks.

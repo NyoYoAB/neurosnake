@@ -1,0 +1,53 @@
+# Alert rules. They show in Grafana (dashboard "Firing alerts" panel) and at Prometheus /alerts.
+# Sending them somewhere (email, chat, pager) needs an Alertmanager and a notification account: not set up.
+# Unit tests: alerts.test.yml (run by CI with promtool).
+groups:
+  - name: neurosnake
+    rules:
+      - alert: NeuroSnakeDown
+        expr: up{job="neurosnake"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The game server is not answering metrics scrapes.
+          description: Check `docker compose ps` and `docker compose logs game`. A 401 or 404 means NS_METRICS_TOKEN differs between the game and Prometheus.
+
+      - alert: NeuroSnakeTickSlow
+        # an arena's simulation uses more than 60% of its tick budget: players will soon feel lag
+        expr: max by (mode) (neurosnake_tick_ms_max / on(job, instance) group_left() neurosnake_tick_budget_ms) > 0.6
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mode }} arenas use {{ $value | humanizePercentage }} of the tick budget."
+          description: The slowest arena is close to its time budget per tick. Lower NS_QUICK_ROOM_SNAKES or NS_MAX_ROOMS, or give the server more CPU.
+
+      - alert: NeuroSnakeTickOverruns
+        # more than 30 late ticks a minute (2.5% at 20 ticks per second)
+        expr: sum(rate(neurosnake_tick_overruns_total[5m])) * 60 > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} late simulation ticks per minute."
+          description: Ticks are taking longer than the tick interval, so the game runs slow for everyone in those arenas.
+
+      - alert: NeuroSnakeResultsNotSaved
+        expr: increase(neurosnake_record_errors_total[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Lives could not be stored in the database.
+          description: Progress, missions and the leaderboard are not being updated. Check the database and `docker compose logs game`.
+
+      - alert: NeuroSnakeServerErrors
+        expr: |
+          sum(rate(neurosnake_http_requests_total{status="5xx"}[5m]))
+            / sum(rate(neurosnake_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of HTTP responses are server errors."
+          description: Check `docker compose logs game` for tracebacks.
