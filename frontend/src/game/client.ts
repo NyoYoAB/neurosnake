@@ -387,9 +387,11 @@ export class GameClient {
       this.wasBoosting = boosting
     }
 
+    // online, your own serpent is drawn ahead of the server (client-side prediction)
+    const shown = this.net?.display
     this.scene.render(
       {
-        snakes: s.world.snakes,
+        snakes: shown ? s.world.snakes.map((sn) => (sn.id === shown.id ? shown : sn)) : s.world.snakes,
         food: s.world,
         tick: s.world.tick,
         alpha: s.alpha,

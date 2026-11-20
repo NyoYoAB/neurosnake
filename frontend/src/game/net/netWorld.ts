@@ -24,6 +24,8 @@ export interface Snapshot {
   ev?: ServerEvent[]
   you: number | null
   fo: number | null
+  /** the last client input tick this snapshot includes (for prediction) */
+  iq?: number
   kl?: number
   /** your ability: [cooldown ticks, active ticks] */
   ab?: [number, number]

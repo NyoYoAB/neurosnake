@@ -518,7 +518,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 continue
             if isinstance(msg, Input):
                 if player.input_bucket.allow():
-                    room.set_input(player, msg.a, msg.b, msg.x, msg.m)
+                    room.set_input(player, msg.a, msg.b, msg.x, msg.m, msg.q)
                 else:
                     player.abuse += 1
                     if player.abuse > 400:

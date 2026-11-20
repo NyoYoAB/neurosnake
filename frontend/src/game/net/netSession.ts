@@ -3,6 +3,7 @@ import type { GameEvent, Snake } from '../sim/world'
 import { guestToken, wsUrl } from './api'
 import type { Award } from './api'
 import { NetWorld, type DeadInfo, type Snapshot } from './netWorld'
+import { MAX_PREDICT, Predictor, type Ahead, type Steer } from './predict'
 
 export type NetStatus = 'connecting' | 'live' | 'reconnecting' | 'closed'
 
@@ -42,6 +43,10 @@ export class NetSession {
   onAward: (a: Award) => void = () => {}
   /** the server's report on our last death */
   lastDead: DeadInfo | null = null
+  /** draw your own serpent ahead of the server (client-side prediction) */
+  predict = true
+  /** what to draw for your own serpent this frame (null: the server's copy) */
+  display: Snake | null = null
 
   private ws: WebSocket | null = null
   private buffer: Snapshot[] = []
@@ -54,6 +59,13 @@ export class NetSession {
   private lastView = { vw: 0, vh: 0, t: 0 }
   private pingTimer = 0
   private token = ''
+  /** client tick clock: one tick of DT real time while you steer, sent with each input */
+  private ctick = 0
+  private cacc = 0
+  private hist: Steer[] = []
+  /** the input ack of the last snapshot played */
+  private playedIq: number | undefined
+  private predictor = new Predictor()
 
   constructor(private opts: NetOptions) {
     this.mode = opts.mode
@@ -195,14 +207,67 @@ export class NetSession {
     const me = this.player
     if (me?.alive && control) {
       control(me)
+      this.cacc += dt
+      while (this.cacc >= DT) {
+        this.cacc -= DT
+        this.ctick++
+        this.hist.push({ c: this.ctick, a: me.targetAngle, b: me.boostInput })
+      }
+      if (this.hist.length > MAX_PREDICT * 4) this.hist.splice(0, this.hist.length - MAX_PREDICT * 4)
       this.sendInput(me)
     }
+    this.display = null
+    if (me?.alive && control && this.predict) {
+      const ahead = this.ahead(me)
+      if (ahead && ahead.iq > this.ctick && ahead.iq - this.ctick <= MAX_PREDICT) {
+        // the server's tick ran a little faster than our clock: catch up, so our next inputs
+        // are numbered after what it has already applied
+        while (this.ctick < ahead.iq) this.hist.push({ c: ++this.ctick, a: me.targetAngle, b: me.boostInput })
+      }
+      this.display = this.predictor.build(me, ahead, this.hist, this.ctick, Math.min(1, this.cacc / DT), dt)
+    }
+    if (!this.display) this.predictor.reset()
     this.housekeeping()
     return out
   }
 
+  /** The newest server knowledge of your serpent, from the snapshots not played yet. */
+  private ahead(me: Snake): Ahead | null {
+    let iq = this.playedIq
+    const heads: { x: number; y: number }[] = []
+    let row: Snapshot['sn'][number] | undefined
+    for (const snap of this.buffer) {
+      // a resync or a re-sent body (portal jump, respawn) changes the trail: wait until it plays
+      if (snap.full || snap.nw?.some((n) => n.id === me.id) || snap.you !== me.id) return null
+      const r = snap.sn.find((e) => e[0] === me.id)
+      if (!r) return null
+      row = r
+      heads.push({ x: r[1], y: r[2] })
+      iq = snap.iq
+    }
+    if (iq == null) return null
+    const h = me.trail[0]
+    const flags = row ? row[5] : null
+    return {
+      heads,
+      iq,
+      head: {
+        x: row ? row[1] : h.x,
+        y: row ? row[2] : h.y,
+        angle: row ? row[3] : me.angle,
+        mass: row ? row[4] : me.mass,
+        cls: me.cls,
+        ups: me.ups,
+        ability: flags != null ? (flags & 4) !== 0 : me.abilityTicks > 0,
+        phaseDash: flags != null ? (flags & 8) !== 0 : me.mutActive === 0 && me.mutTicks > 0,
+        shield: flags != null ? (flags & 2) !== 0 : me.shieldTicks > 0,
+      },
+    }
+  }
+
   private applyNext(): GameEvent[] {
     const snap = this.buffer.shift()!
+    this.playedIq = snap.iq
     const { events, dead } = this.world.apply(snap)
     const youId = this.world.youId
     if (youId != null) {
@@ -244,7 +309,13 @@ export class NetSession {
     if (ability || mutation || (changed && now - this.lastSent.t > 33) || now - this.lastSent.t > 500) {
       me.abilityInput = false
       me.mutInput = false
-      const msg: { t: 'in'; a: number; b: boolean; x?: true; m?: true } = { t: 'in', a: Math.round(a * 1000) / 1000, b: me.boostInput }
+      const msg: { t: 'in'; a: number; b: boolean; q: number; x?: true; m?: true } = { t: 'in', a: Math.round(a * 1000) / 1000, b: me.boostInput, q: this.ctick }
+      // the prediction must replay exactly what the server got for this tick
+      const lastSteer = this.hist[this.hist.length - 1]
+      if (lastSteer?.c === this.ctick) {
+        lastSteer.a = msg.a
+        lastSteer.b = msg.b
+      }
       if (ability) msg.x = true
       if (mutation) msg.m = true
       this.send(msg)

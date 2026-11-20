@@ -97,6 +97,10 @@ class Player:
     input_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(40, 80))
     spawn_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(1, 3))
     abuse: int = 0
+    #: the client tick of the last input applied (-1: none since this snake spawned or the
+    #: client connected), and the world tick when it arrived
+    input_q: int = -1
+    input_tick: int = 0
 
     @property
     def connected(self) -> bool:
@@ -193,6 +197,7 @@ class Room:
         p.known_snakes.clear()
         p.known_food.clear()
         p.full = True
+        p.input_q = -1  # a new connection restarts the client's tick clock
         self.empty_since = None
         return p
 
@@ -207,6 +212,7 @@ class Room:
         p.focus_id = s.id
         p.killer_id = None
         p.pending_dead = None
+        p.input_q = -1
 
     def respawn(self, p: Player, name: str, skin: int, cls: int = 0) -> None:
         if p.snake is not None and p.snake.alive:
@@ -223,12 +229,15 @@ class Room:
         if s is not None and s.alive and 0 <= index < len(s.offer):
             s.pick_input = index  # applied at the start of the next tick
 
-    def set_input(self, p: Player, angle: float, boost: bool, ability: bool = False, mutation: bool = False) -> None:
+    def set_input(self, p: Player, angle: float, boost: bool, ability: bool = False, mutation: bool = False, q: int | None = None) -> None:
         s = p.snake
         if s is None or not s.alive:
             return
         s.target_angle = wrap_angle(angle)
         s.boost_input = boost
+        if q is not None and q >= p.input_q:
+            p.input_q = q
+            p.input_tick = self.world.tick
         if ability:
             s.ability_input = True  # consumed by the next tick
         if mutation:
@@ -495,6 +504,10 @@ class Room:
             msg["ab"] = [me.ability_cd, me.ability_ticks]
             msg["up"] = me.ups
             msg["mu"] = [me.mut, me.mut_hold, me.mut_active, me.mut_ticks]
+            if p.input_q >= 0:
+                # the input arrived after tick input_tick, so it has steered every tick since;
+                # the client's clock kept running too, one tick per tick, while it was unchanged
+                msg["iq"] = p.input_q + w.tick - p.input_tick - 1
             if me.offer:
                 msg["of"] = me.offer
         if p.pending_dead is not None:
