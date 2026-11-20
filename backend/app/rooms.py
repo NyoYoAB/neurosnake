@@ -77,6 +77,11 @@ class RoomManager:
             if not room.has_room():
                 raise RoomError("room_full", "That arena is full.")
             return room
+        # quick play with a code: join that arena (e.g. following a friend) when it still has space
+        if code:
+            room = self.rooms.get(code.upper())
+            if room is not None and room.mode == "quick" and not room.closed and room.has_room():
+                return room
         # quick play: fill the busiest room that still has space, so matches feel alive
         best: Room | None = None
         for room in self.rooms.values():
@@ -84,6 +89,14 @@ class RoomManager:
                 if best is None or room.humans > best.humans:
                     best = room
         return best or self._create("quick")
+
+    def presence(self, guest_id: str) -> dict[str, str] | None:
+        """Where this player is connected right now (mode and arena code), or None when offline."""
+        for room in self.rooms.values():
+            p = room.players.get(guest_id)
+            if p is not None and p.outbox is not None and not room.closed:
+                return {"mode": room.mode, "code": room.code}
+        return None
 
     def notify(self, guest_id: str, msg: dict[str, Any]) -> None:
         """Sends a message to a player wherever they are connected (e.g. rewards decided after a life)."""

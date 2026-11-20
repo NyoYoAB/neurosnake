@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GameClient, type DeathInfo, type HudState, type UserSettings } from './game/client'
-import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount, cacheSkins, cachedSkins, type Award, type Profile } from './game/net/api'
+import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount, cacheSkins, cachedSkins, friendsList, type Award, type FriendLists, type Presence, type Profile } from './game/net/api'
 import { BASE_SKINS } from './game/sim/skins'
 import { AccountModal } from './ui/AccountModal'
+import { FriendsModal } from './ui/FriendsModal'
 import { HistoryModal } from './ui/HistoryModal'
 import { ConnectionOverlay } from './ui/ConnectionOverlay'
 import { DeathScreen } from './ui/DeathScreen'
@@ -35,6 +36,9 @@ export function App() {
   const [progress, setProgress] = useState<Profile | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [awards, setAwards] = useState<Award[]>([])
+  const [showFriends, setShowFriends] = useState(false)
+  const [friendRequests, setFriendRequests] = useState(0)
+  const onFriendsChanged = useCallback((l: FriendLists) => setFriendRequests(l.incoming.length), [])
   const [cachedOwned, setCachedOwned] = useState<number[]>(cachedSkins)
   // base skins always; unlockables as last confirmed by the server (cached for offline play)
   const owned = useMemo(() => new Set([...BASE_SKINS.map((s) => s.id), ...(progress?.skins ?? cachedOwned)]), [progress, cachedOwned])
@@ -76,6 +80,20 @@ export function App() {
   // whenever the menu shows with the server reachable: load level and history, and confirm the stored
   // session (it may have been signed out elsewhere). The death screen to menu trip refreshes it after a game.
   const inMenu = mode === 'menu'
+  useEffect(() => {
+    if (!server.online || !inMenu || !account) {
+      setFriendRequests(0)
+      return
+    }
+    let alive = true
+    friendsList()
+      .then((l) => alive && setFriendRequests(l.incoming.length))
+      .catch(() => alive && setFriendRequests(0))
+    return () => {
+      alive = false
+    }
+  }, [server.online, inMenu, account])
+
   // rewards belong to the life that just ended: forget them once a new one starts
   useEffect(() => {
     if (mode === 'playing') setAwards([])
@@ -149,6 +167,12 @@ export function App() {
     remember(p)
     client?.startOnline(p.name, p.skin, { mode: 'private', code }, p.cls)
   }
+  /** follows a friend into the arena they are playing in */
+  const joinFriend = (where: Presence) => {
+    setShowFriends(false)
+    if (where.mode === 'private') joinArena(profile, where.code)
+    else client?.startOnline(profile.name, profile.skin, { mode: 'quick', code: where.code }, profile.cls)
+  }
   const createAndJoin = async (p: LocalProfile) => {
     remember(p)
     setBusy(true)
@@ -204,6 +228,8 @@ export function App() {
               progress={progress}
               onHistory={() => setShowHistory(true)}
               owned={owned}
+              onFriends={() => setShowFriends(true)}
+              friendRequests={friendRequests}
             />
           )}
           {hud.net && <ConnectionOverlay net={hud.net} mode={mode} onMenu={backToMenu} />}
@@ -221,6 +247,19 @@ export function App() {
             />
           )}
           {showHistory && progress && <HistoryModal progress={progress} account={account} onClose={() => setShowHistory(false)} />}
+          {showFriends && (
+            <FriendsModal
+              online={server.online === true}
+              account={account}
+              onJoin={joinFriend}
+              onChanged={onFriendsChanged}
+              onSignIn={() => {
+                setShowFriends(false)
+                setShowAccount(true)
+              }}
+              onClose={() => setShowFriends(false)}
+            />
+          )}
           {showAccount && (
             <AccountModal
               account={account}

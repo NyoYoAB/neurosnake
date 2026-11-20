@@ -99,6 +99,21 @@ class MissionClaim(Base):
     reward: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class Friend(Base):
+    """One side's view of a friendship: ``out`` = I asked, ``in`` = they asked, ``ok`` = friends.
+    Every relationship is stored twice (once per side), so each player's list is one indexed query."""
+
+    __tablename__ = "friends"
+    guest_id: Mapped[str] = mapped_column(String(16), ForeignKey("guests.id"), primary_key=True)
+    friend_id: Mapped[str] = mapped_column(String(16), ForeignKey("guests.id"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(4))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+MAX_FRIENDS = 100
+MAX_PENDING_OUT = 20
+
+
 #: columns added after a table first shipped: ``create_all`` only creates missing tables, so an existing
 #: database gets these with ALTER TABLE (additive only, with a default, safe to run on every start)
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
@@ -258,6 +273,81 @@ class Database:
                 "level": level,
                 "levelUp": level > level_before,
             }
+
+    # ---------- friends ----------
+    async def friend_request(self, me: str, username: str) -> str:
+        """Asks ``username`` to be friends. Returns 'sent', 'accepted' (they had asked first), or an error code:
+        'not_found', 'self', 'already', 'pending', 'limit'."""
+        async with self.writing() as s:
+            other = (await s.execute(select(Account).where(Account.username_key == username.lower()))).scalar_one_or_none()
+            if other is None:
+                return "not_found"
+            if other.guest_id == me:
+                return "self"
+            mine = await s.get(Friend, (me, other.guest_id))
+            if mine is not None:
+                if mine.status == "in":  # they asked first: this is a yes
+                    mine.status = "ok"
+                    theirs = await s.get(Friend, (other.guest_id, me))
+                    if theirs is not None:
+                        theirs.status = "ok"
+                    await s.commit()
+                    return "accepted"
+                return "already" if mine.status == "ok" else "pending"
+            counts = dict((await s.execute(select(Friend.status, func.count()).where(Friend.guest_id == me).group_by(Friend.status))).all())
+            if counts.get("ok", 0) >= MAX_FRIENDS or counts.get("out", 0) >= MAX_PENDING_OUT:
+                return "limit"
+            theirs_ok = (
+                await s.execute(select(func.count()).where(Friend.guest_id == other.guest_id, Friend.status == "ok"))
+            ).scalar() or 0
+            if theirs_ok >= MAX_FRIENDS:
+                return "limit"
+            s.add(Friend(guest_id=me, friend_id=other.guest_id, status="out"))
+            s.add(Friend(guest_id=other.guest_id, friend_id=me, status="in"))
+            await s.commit()
+            return "sent"
+
+    async def friend_accept(self, me: str, username: str) -> bool:
+        async with self.writing() as s:
+            other = (await s.execute(select(Account).where(Account.username_key == username.lower()))).scalar_one_or_none()
+            if other is None:
+                return False
+            mine = await s.get(Friend, (me, other.guest_id))
+            theirs = await s.get(Friend, (other.guest_id, me))
+            if mine is None or theirs is None or mine.status != "in":
+                return False
+            mine.status = theirs.status = "ok"
+            await s.commit()
+            return True
+
+    async def friend_remove(self, me: str, username: str) -> bool:
+        """Unfriends, declines an incoming request or cancels an outgoing one."""
+        async with self.writing() as s:
+            other = (await s.execute(select(Account).where(Account.username_key == username.lower()))).scalar_one_or_none()
+            if other is None:
+                return False
+            rows = [await s.get(Friend, (me, other.guest_id)), await s.get(Friend, (other.guest_id, me))]
+            if rows[0] is None:
+                return False
+            for r in rows:
+                if r is not None:
+                    await s.delete(r)
+            await s.commit()
+            return True
+
+    async def friends(self, me: str) -> list[dict[str, Any]]:
+        """My friendships and requests, with each player's username and level."""
+        async with self.session() as s:
+            rows = (
+                await s.execute(
+                    select(Friend.friend_id, Friend.status, Account.username, Guest.xp)
+                    .join(Account, Account.guest_id == Friend.friend_id)
+                    .join(Guest, Guest.id == Friend.friend_id)
+                    .where(Friend.guest_id == me)
+                    .order_by(Account.username_key)
+                )
+            ).all()
+            return [{"id": fid, "status": st, "username": un, "level": level_info(xp or 0)["level"]} for fid, st, un, xp in rows]
 
     async def owned_skins(self, guest_id: str) -> list[int]:
         async with self.session() as s:
