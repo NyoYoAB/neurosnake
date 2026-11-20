@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import time
@@ -12,7 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,6 +35,7 @@ from .protocol import (
 )
 from .room import Outbox, Player, Room
 from .rooms import RoomError, RoomManager
+from .seasons import public, season, season_number
 from .security import (
     DUMMY_HASH,
     IpLimiter,
@@ -293,9 +295,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"token": sign_token(settings.secret, gid, now)}
 
     @app.get("/api/leaderboard")
-    async def leaderboard(period: str = "week") -> dict[str, Any]:
-        days = {"day": 1, "week": 7, "all": None}.get(period, 7)
-        return {"period": period if period in ("day", "week", "all") else "week", "entries": await state.db.leaderboard(days)}
+    async def leaderboard(period: str = "season", authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        """Top Quick Play runs for a period: ``season`` (this month's season), ``last`` (the previous season's
+        final standings), ``day``, ``week`` or ``all``. With a bearer token, also the caller's own place."""
+        now = dt.datetime.now(dt.UTC)
+        until: dt.datetime | None = None
+        info: dict[str, Any] | None = None
+        if period in ("season", "last"):
+            n = season_number(now) - (1 if period == "last" else 0)
+            if n < 1:
+                return {"period": period, "season": None, "entries": [], "you": None}
+            sn = season(n, now)
+            since, until, info = sn["start"], sn["end"], public(sn)
+        elif period in ("day", "week"):
+            since = now - dt.timedelta(days=1 if period == "day" else 7)
+        elif period == "all":
+            since = None
+        else:
+            raise HTTPException(422, "Unknown period.")
+        you = None
+        gid = await state.check_token(authorization[7:] if authorization and authorization.startswith("Bearer ") else None)
+        if gid is not None:
+            you = await state.db.rank_of(gid, since, until)
+        return {"period": period, "season": info, "entries": await state.db.leaderboard(since, until), "you": you}
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

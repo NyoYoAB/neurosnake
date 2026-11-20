@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { ARENA_CODE, topScores, type Profile, type TopEntry } from '../game/net/api'
+import { useState } from 'react'
+import { ARENA_CODE, type Profile } from '../game/net/api'
 import { CLASSES, CLASS_COLORS } from '../game/sim/config'
 import { SKINS, UNLOCKS } from '../game/sim/skins'
+import { SeasonBoard } from './SeasonBoard'
 import { SkinPreview } from './SkinPreview'
 import { cleanName, type LocalProfile } from './prefs'
 
@@ -50,21 +51,9 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
   }
   const [cls, setCls] = useState(profile.cls)
   const [code, setCode] = useState(initialCode)
-  const [top, setTop] = useState<TopEntry[] | null>(null)
   const p = (): LocalProfile => ({ name: cleanName(name), skin, cls })
   const online = server.online === true
   const codeOk = ARENA_CODE.test(code)
-
-  useEffect(() => {
-    if (!online) return
-    let alive = true
-    topScores('week')
-      .then((r) => alive && setTop(r.entries.slice(0, 5)))
-      .catch(() => alive && setTop(null))
-    return () => {
-      alive = false
-    }
-  }, [online])
 
   const primary = () => (online ? onQuick(p()) : onSolo(p()))
 
@@ -198,19 +187,7 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
               )
             })}
           </div>
-          {top && top.length > 0 && (
-            <div className="top-week" data-testid="top-week">
-              <h2 style={{ marginTop: 18 }}>This week's apex</h2>
-              <ol>
-                {top.map((t, i) => (
-                  <li key={i}>
-                    <span className="nm">{t.name}</span>
-                    <span className="ms">{t.mass.toLocaleString()}</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
+          <SeasonBoard online={online} refresh={progress} />
         </section>
 
         <section className="panel classes" aria-label="Class">

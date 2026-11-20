@@ -89,8 +89,29 @@ export interface TopEntry {
   kills: number
 }
 
-export function topScores(period: 'day' | 'week' | 'all'): Promise<{ period: string; entries: TopEntry[] }> {
-  return call(`/api/leaderboard?period=${period}`)
+export type Period = 'season' | 'last' | 'day' | 'week' | 'all'
+
+export interface SeasonInfo {
+  number: number
+  name: string
+  start: string
+  end: string
+  endsIn: number
+}
+
+export interface Board {
+  period: Period
+  /** the season shown (season and last periods) */
+  season: SeasonInfo | null
+  entries: TopEntry[]
+  /** your own best and place on this board, when signed in with a run in the period */
+  you: { rank: number; mass: number } | null
+}
+
+/** Quick Play leaderboard; sends the stored token (when there is one) to get your own place too. */
+export function topScores(period: Period): Promise<Board> {
+  const token = storedToken()
+  return call(`/api/leaderboard?period=${period}`, token ? { headers: { Authorization: `Bearer ${token}` } } : {})
 }
 
 export interface Mission {

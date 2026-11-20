@@ -314,17 +314,45 @@ class Database:
                 ],
             }
 
-    async def leaderboard(self, days: int | None, limit: int = 20) -> list[dict[str, Any]]:
-        """Best run per guest, optionally within the last ``days`` days."""
+    @staticmethod
+    def _window(q, since: dt.datetime | None, until: dt.datetime | None):  # type: ignore[no-untyped-def]
+        q = q.where(Match.mode == "quick")
+        if since is not None:
+            q = q.where(Match.created_at >= since)
+        if until is not None:
+            q = q.where(Match.created_at < until)
+        return q
+
+    async def leaderboard(
+        self, since: dt.datetime | None = None, until: dt.datetime | None = None, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """Best Quick Play run per player within [since, until); ties go to whoever got there first."""
         async with self.session() as s:
             best = func.max(Match.max_mass).label("best")
-            q = select(Match.guest_id, best, func.max(Match.kills).label("kills")).where(Match.mode == "quick")
-            if days is not None:
-                q = q.where(Match.created_at >= _now() - dt.timedelta(days=days))
-            q = q.group_by(Match.guest_id).order_by(best.desc()).limit(limit)
+            q = self._window(select(Match.guest_id, best, func.max(Match.kills).label("kills")), since, until)
+            q = q.group_by(Match.guest_id).order_by(best.desc(), func.min(Match.created_at)).limit(limit)
             rows = (await s.execute(q)).all()
             names = {}
             if rows:
                 gs = (await s.execute(select(Guest.id, Guest.name).where(Guest.id.in_([r[0] for r in rows])))).all()
                 names = {g[0]: g[1] for g in gs}
             return [{"name": names.get(r[0], "Serpent"), "mass": int(r[1]), "kills": int(r[2])} for r in rows]
+
+    async def rank_of(self, guest_id: str, since: dt.datetime | None = None, until: dt.datetime | None = None) -> dict[str, int] | None:
+        """This player's place on that board (1 = first, ties ordered as the board orders them), or None
+        without a Quick Play run in the window."""
+        async with self.session() as s:
+            per = (
+                self._window(
+                    select(Match.guest_id, func.max(Match.max_mass).label("best"), func.min(Match.created_at).label("first")), since, until
+                )
+                .group_by(Match.guest_id)
+                .subquery()
+            )
+            me = (await s.execute(select(per.c.best, per.c.first).where(per.c.guest_id == guest_id))).first()
+            if me is None:
+                return None
+            best, first = me
+            ahead_q = select(func.count()).select_from(per).where((per.c.best > best) | ((per.c.best == best) & (per.c.first < first)))
+            ahead = (await s.execute(ahead_q)).scalar() or 0
+            return {"rank": int(ahead) + 1, "mass": int(best)}

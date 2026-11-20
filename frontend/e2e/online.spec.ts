@@ -210,4 +210,10 @@ test('progression: an online life earns server XP, shown on death and in the mat
   await expect(page.getByTestId('achievement')).toHaveCount(13)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('history')).toBeHidden()
+  // the season board names the season and shows this player's own place
+  await expect(page.getByTestId('season-name')).toContainText(/^Season [0-9]+/)
+  await expect(page.getByTestId('board-you')).toContainText(/#[0-9]+/)
+  await page.getByTestId('board-all').click()
+  await expect(page.getByTestId('board-all')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('board-list')).toBeVisible()
 })
