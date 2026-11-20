@@ -6,6 +6,9 @@ __pycache__/
 *.pyc
 .env
 *.db
+# SQLite write-ahead log side files
+*.db-wal
+*.db-shm
 test-results/
 playwright-report/
 .pytest_cache/

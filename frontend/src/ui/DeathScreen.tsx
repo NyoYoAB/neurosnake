@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { DeathInfo } from '../game/client'
+import type { Award } from '../game/net/api'
 import { stageFor } from '../game/sim/config'
 
 interface Props {
@@ -8,9 +9,11 @@ interface Props {
   onRespawn: () => void
   onSpectate: () => void
   onMenu: () => void
+  /** rewards the server sent for this life */
+  awards: Award[]
 }
 
-export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu }: Props) {
+export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu, awards }: Props) {
   const [watching, setWatching] = useState(false)
   useEffect(() => setWatching(false), [info])
 
@@ -62,6 +65,32 @@ export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu }:
           <div className="xp-gain" data-testid="death-xp">
             +{info.xp} XP
           </div>
+        )}
+        {awards.length > 0 && (
+          <ul className="awards" data-testid="awards" aria-live="polite">
+            {awards.flatMap((a, i) => [
+              ...a.achievements.map((x) => (
+                <li key={`a${i}${x.key}`} className="award award-ach">
+                  <span>Achievement</span>
+                  {x.name}
+                </li>
+              )),
+              ...a.missions.map((m, j) => (
+                <li key={`m${i}${j}`} className="award award-mis">
+                  <span>Mission +{m.reward} XP</span>
+                  {m.title}
+                </li>
+              )),
+              ...(a.levelUp
+                ? [
+                    <li key={`l${i}`} className="award award-lvl">
+                      <span>Level up</span>
+                      Level {a.level}
+                    </li>,
+                  ]
+                : []),
+            ])}
+          </ul>
         )}
         <div className="death-grid">
           <div>

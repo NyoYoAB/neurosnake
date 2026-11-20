@@ -95,5 +95,7 @@ def test_server_awards_xp_on_death_and_reports_it(client):
         ws.send_text(json.dumps({"t": "leave"}))
     time.sleep(0.2)
     prof = client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()
-    assert prof["xp"] == expected and prof["level"] == 1 and prof["levelXp"] == expected
+    # the life's XP, plus any daily mission it happened to complete (missions vary per player and day)
+    bonus = sum(m["reward"] for m in prof["missions"] if m["done"])
+    assert prof["xp"] == expected + bonus
     assert prof["recent"][0]["xp"] == expected

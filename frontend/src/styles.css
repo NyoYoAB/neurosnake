@@ -338,3 +338,25 @@ input[type='range'] { accent-color: var(--aurora); width: 140px; }
 .history-table td { padding: 6px; border-bottom: 1px solid rgba(255,255,255,.04); }
 .history-table td.xp { color: #8ff7ff; font-family: var(--display); }
 @media (max-width: 560px) { .history-table th:nth-child(2), .history-table td:nth-child(2), .history-table th:nth-child(6), .history-table td:nth-child(6) { display: none; } }
+
+/* missions and achievements */
+.awards { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px; }
+.award { display: flex; align-items: baseline; gap: 10px; justify-content: center; font-size: 14px; animation: pop .5s cubic-bezier(.2,1.6,.4,1) both; }
+.award span { font-family: var(--display); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; }
+.award-ach span { background: linear-gradient(90deg, var(--gold), var(--ember)); color: #1a0a00; }
+.award-mis span { border: 1px solid rgba(143, 247, 255, .45); color: #8ff7ff; }
+.award-lvl span { background: #8ff7ff; color: #05060f; }
+.chip-missions { margin-left: 6px; font-family: var(--body, inherit); font-size: 11px; font-weight: 500; color: var(--muted); }
+.progress-tabs { margin: 2px 0 14px; }
+.mission { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; }
+.mission.done { border-color: rgba(125, 255, 176, .45); }
+.mission .reward { font-family: var(--display); font-size: 12px; color: #8ff7ff; }
+.mission.done .reward { color: #7dffb0; }
+.mission .level-bar { grid-column: 1 / -1; }
+.mission small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.ach { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); font-size: 13px; }
+.ach b { display: block; font-family: var(--display); font-size: 13px; letter-spacing: .04em; margin-bottom: 2px; }
+.ach small { color: var(--muted); }
+.ach.on { border-color: rgba(255, 196, 77, .55); background: rgba(255, 196, 77, .07); }
+.ach.off { opacity: .55; }

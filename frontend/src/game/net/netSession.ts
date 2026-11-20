@@ -1,6 +1,7 @@
 import { DT } from '../sim/config'
 import type { GameEvent, Snake } from '../sim/world'
 import { guestToken, wsUrl } from './api'
+import type { Award } from './api'
 import { NetWorld, type DeadInfo, type Snapshot } from './netWorld'
 
 export type NetStatus = 'connecting' | 'live' | 'reconnecting' | 'closed'
@@ -37,6 +38,8 @@ export class NetSession {
   onStatus: (s: NetStatus, err: string | null) => void = () => {}
   /** called with the death report just before the death event is delivered */
   onDead: (d: DeadInfo) => void = () => {}
+  /** rewards decided by the server after a life (they can arrive before the death plays back) */
+  onAward: (a: Award) => void = () => {}
   /** the server's report on our last death */
   lastDead: DeadInfo | null = null
 
@@ -126,6 +129,8 @@ export class NetSession {
       this.everLive = true
       this.retries = 0
       this.setStatus('live')
+    } else if (m.t === 'award') {
+      this.onAward(m as unknown as Award)
     } else if (m.t === 'pong') {
       this.ping = Math.round(performance.now() - (m.c as number))
     } else if (m.t === 'error') {

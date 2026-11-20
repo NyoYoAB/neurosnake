@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GameClient, type DeathInfo, type HudState, type UserSettings } from './game/client'
-import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount, type Profile } from './game/net/api'
+import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount, type Award, type Profile } from './game/net/api'
 import { AccountModal } from './ui/AccountModal'
 import { HistoryModal } from './ui/HistoryModal'
 import { ConnectionOverlay } from './ui/ConnectionOverlay'
@@ -33,6 +33,7 @@ export function App() {
   const [showAccount, setShowAccount] = useState(false)
   const [progress, setProgress] = useState<Profile | null>(null)
   const [showHistory, setShowHistory] = useState(false)
+  const [awards, setAwards] = useState<Award[]>([])
 
   useEffect(() => {
     const c = new GameClient()
@@ -41,7 +42,11 @@ export function App() {
     c.mount(host.current!).then(
       () => {
         if (!alive) return
-        unsubs.push(c.onHud(setHud), c.onDeath(setDeath))
+        unsubs.push(
+          c.onHud(setHud),
+          c.onDeath(setDeath),
+          c.onAward((x) => setAwards((list) => [...list, x])),
+        )
         c.applySettings(loadSettings())
         setClient(c)
       },
@@ -67,6 +72,10 @@ export function App() {
   // whenever the menu shows with the server reachable: load level and history, and confirm the stored
   // session (it may have been signed out elsewhere). The death screen to menu trip refreshes it after a game.
   const inMenu = mode === 'menu'
+  // rewards belong to the life that just ended: forget them once a new one starts
+  useEffect(() => {
+    if (mode === 'playing') setAwards([])
+  }, [mode])
   useEffect(() => {
     if (!server.online || !inMenu) return
     let alive = true
@@ -194,6 +203,7 @@ export function App() {
           {mode === 'dead' && death && (
             <DeathScreen
               info={death}
+              awards={awards}
               spectating={hud.spectating}
               onRespawn={() => {
                 setDeath(null)

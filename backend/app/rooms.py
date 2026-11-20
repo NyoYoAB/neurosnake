@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 import time
+from typing import Any
 
 from .room import ResultFn, Room
 from .security import new_room_code
@@ -82,6 +84,14 @@ class RoomManager:
                 if best is None or room.humans > best.humans:
                     best = room
         return best or self._create("quick")
+
+    def notify(self, guest_id: str, msg: dict[str, Any]) -> None:
+        """Sends a message to a player wherever they are connected (e.g. rewards decided after a life)."""
+        data = json.dumps(msg, separators=(",", ":"))
+        for room in self.rooms.values():
+            p = room.players.get(guest_id)
+            if p is not None and p.outbox is not None:
+                p.outbox.push(data)
 
     def start(self) -> None:
         self._reaper = asyncio.get_running_loop().create_task(self._reap(), name="room-reaper")

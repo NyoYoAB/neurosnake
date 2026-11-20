@@ -2,15 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import datetime as dt
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func, inspect, select, text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, event, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from .goals import (
+    ACHIEVEMENT_BY_KEY,
+    ACHIEVEMENTS,
+    daily_missions,
+    day_start,
+    day_stats,
+    earned,
+    life_stats,
+    mission_state,
+    seconds_to_reset,
+    utc_day,
+)
 from .progress import level_info
 
 log = logging.getLogger("neurosnake.db")
@@ -64,6 +79,25 @@ class Match(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
 
 
+class Unlock(Base):
+    """A permanent achievement."""
+
+    __tablename__ = "achievements"
+    guest_id: Mapped[str] = mapped_column(String(16), ForeignKey("guests.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(24), primary_key=True)
+    unlocked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class MissionClaim(Base):
+    """A daily mission whose XP was paid (once)."""
+
+    __tablename__ = "mission_claims"
+    guest_id: Mapped[str] = mapped_column(String(16), ForeignKey("guests.id"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    key: Mapped[str] = mapped_column(String(24), primary_key=True)
+    reward: Mapped[int] = mapped_column(Integer, default=0)
+
+
 #: columns added after a table first shipped: ``create_all`` only creates missing tables, so an existing
 #: database gets these with ALTER TABLE (additive only, with a default, safe to run on every start)
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
@@ -82,10 +116,33 @@ def _add_missing_columns(conn) -> None:  # type: ignore[no-untyped-def]
 
 class Database:
     def __init__(self, url: str) -> None:
+        self.sqlite = url.startswith("sqlite")
         self.engine: AsyncEngine = create_async_engine(url, pool_pre_ping=True)
         self.session = async_sessionmaker(self.engine, expire_on_commit=False)
+        # SQLite (local and tests) allows one writer, and a transaction that reads before writing fails at once
+        # with "database is locked" if another writer got there first. Serialise writes in this process and let
+        # readers run beside the writer (WAL). PostgreSQL needs neither.
+        self._write_lock: asyncio.Lock | contextlib.nullcontext[None] = asyncio.Lock() if self.sqlite else contextlib.nullcontext()
+        if self.sqlite:
+
+            @event.listens_for(self.engine.sync_engine, "connect")
+            def _pragmas(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
+                # WAL itself is a property of the file, set once in init(): switching it here would take an exclusive
+                # lock on every new pooled connection and stall it while any other transaction is open
+                cur = dbapi_conn.cursor()
+                cur.execute("PRAGMA busy_timeout=5000")
+                cur.close()
+
+    @contextlib.asynccontextmanager
+    async def writing(self) -> AsyncIterator[AsyncSession]:
+        """A session for a read-then-write transaction."""
+        async with self._write_lock, self.session() as s:
+            yield s
 
     async def init(self) -> None:
+        if self.sqlite:
+            async with self.engine.connect() as conn:
+                await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             await conn.run_sync(_add_missing_columns)
@@ -94,7 +151,7 @@ class Database:
         await self.engine.dispose()
 
     async def ensure_guest(self, guest_id: str, name: str = "Serpent") -> None:
-        async with self.session() as s:
+        async with self.writing() as s:
             if await s.get(Guest, guest_id) is None:
                 s.add(Guest(id=guest_id, name=name))
                 await s.commit()
@@ -102,7 +159,7 @@ class Database:
     # ---------- accounts ----------
     async def create_account(self, guest_id: str, username: str, pw_hash: str) -> str | None:
         """Attaches credentials to the guest. Returns an error code ('taken', 'exists') or None on success."""
-        async with self.session() as s:
+        async with self.writing() as s:
             if await s.get(Account, guest_id) is not None:
                 return "exists"
             if await s.get(Guest, guest_id) is None:
@@ -123,16 +180,28 @@ class Database:
             return await s.get(Account, guest_id)
 
     async def set_password(self, guest_id: str, pw_hash: str, sessions_after: int) -> None:
-        async with self.session() as s:
+        async with self.writing() as s:
             a = await s.get(Account, guest_id)
             if a is not None:
                 a.pw_hash = pw_hash
                 a.sessions_after = sessions_after
                 await s.commit()
 
-    async def record_match(self, guest_id: str, name: str, mode: str, r: dict[str, Any]) -> None:
-        """Stores one finished life; ``r[\"xp\"]`` is what the server awarded for it."""
-        async with self.session() as s:
+    async def _today(self, s, guest_id: str, day: str) -> dict[str, int]:  # type: ignore[no-untyped-def]
+        rows = (
+            await s.execute(
+                select(Match.kills, Match.max_mass, Match.seconds, Match.best_rank).where(
+                    Match.guest_id == guest_id, Match.created_at >= day_start(day)
+                )
+            )
+        ).all()
+        return day_stats([{"kills": k, "max_mass": m, "seconds": sec, "best_rank": rk} for k, m, sec, rk in rows])
+
+    async def record_match(self, guest_id: str, name: str, mode: str, r: dict[str, Any]) -> dict[str, Any]:
+        """Stores one finished life (``r[\"xp\"]`` is what the server awarded for it), then pays any daily
+        mission it completed and unlocks achievements. Returns what was newly earned."""
+        day = utc_day()
+        async with self.writing() as s:
             g = await s.get(Guest, guest_id)
             if g is None:
                 g = Guest(id=guest_id, name=name)
@@ -155,7 +224,36 @@ class Database:
                     xp=int(r.get("xp", 0)),
                 )
             )
+            await s.flush()
+            level_before = level_info((g.xp or 0) - int(r.get("xp", 0)))["level"]
+
+            # daily missions: pay each newly completed one once
+            claimed = set(
+                (await s.execute(select(MissionClaim.key).where(MissionClaim.guest_id == guest_id, MissionClaim.day == day))).scalars()
+            )
+            stats = await self._today(s, guest_id, day)
+            missions = []
+            for m in daily_missions(guest_id, day):
+                st = mission_state(m, stats)
+                if st["done"] and m["key"] not in claimed:
+                    s.add(MissionClaim(guest_id=guest_id, day=day, key=m["key"], reward=m["reward"]))
+                    g.xp += m["reward"]
+                    missions.append({"title": m["title"], "reward": m["reward"]})
+
+            # achievements
+            have = set((await s.execute(select(Unlock.key).where(Unlock.guest_id == guest_id))).scalars())
+            totals = {"games": g.games, "kills": g.total_kills, "level": level_info(g.xp)["level"]}
+            new = sorted(earned(life_stats(r), totals) - have, key=[a.key for a in ACHIEVEMENTS].index)
+            for key in new:
+                s.add(Unlock(guest_id=guest_id, key=key))
             await s.commit()
+            level = level_info(g.xp)["level"]
+            return {
+                "missions": missions,
+                "achievements": [{"key": k, "name": ACHIEVEMENT_BY_KEY[k].name} for k in new],
+                "level": level,
+                "levelUp": level > level_before,
+            }
 
     async def profile(self, guest_id: str) -> dict[str, Any] | None:
         async with self.session() as s:
@@ -167,7 +265,22 @@ class Database:
                     select(Match).where(Match.guest_id == guest_id).order_by(Match.created_at.desc(), Match.id.desc()).limit(10)
                 )
             ).scalars()
+            day = utc_day()
+            stats = await self._today(s, guest_id, day)
+            unlocked = {u.key: u.unlocked_at for u in (await s.execute(select(Unlock).where(Unlock.guest_id == guest_id))).scalars()}
             return {
+                "missions": [mission_state(m, stats) for m in daily_missions(guest_id, day)],
+                "missionsReset": seconds_to_reset(),
+                "achievements": [
+                    {
+                        "key": a.key,
+                        "name": a.name,
+                        "desc": a.desc,
+                        "at": unlocked[a.key].isoformat() if a.key in unlocked and unlocked[a.key] else None,
+                        "unlocked": a.key in unlocked,
+                    }
+                    for a in ACHIEVEMENTS
+                ],
                 "name": g.name,
                 "games": g.games,
                 "totalKills": g.total_kills,

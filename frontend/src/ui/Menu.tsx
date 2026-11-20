@@ -120,7 +120,12 @@ export function Menu({ profile, best, server, initialCode, busy, error, onSolo, 
           <div className="stats-mini">
             {progress && (
               <button className="level-chip" onClick={onHistory} data-testid="level-chip" aria-label={`Level ${progress.level}: open your progress and match history`}>
-                <b>Lv {progress.level}</b>
+                <b>
+                  Lv {progress.level}
+                  <small className="chip-missions" data-testid="chip-missions">
+                    {progress.missions.filter((x) => x.done).length}/{progress.missions.length}
+                  </small>
+                </b>
                 <span className="level-bar" aria-hidden>
                   <i style={{ width: `${progress.levelNeed ? Math.min(100, (100 * progress.levelXp) / progress.levelNeed) : 100}%` }} />
                 </span>

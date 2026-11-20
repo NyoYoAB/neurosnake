@@ -107,7 +107,9 @@ class AppState:
 
     async def _save(self, guest_id: str, name: str, mode: str, result: dict[str, Any]) -> None:
         try:
-            await self.db.record_match(guest_id, name, mode, result)
+            awards = await self.db.record_match(guest_id, name, mode, result)
+            if awards["missions"] or awards["achievements"] or awards["levelUp"]:
+                self.rooms.notify(guest_id, {"t": "award", **awards})
         except Exception:
             log.exception("could not record match for %s", guest_id)
 
