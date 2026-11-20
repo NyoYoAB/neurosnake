@@ -360,5 +360,9 @@
         "achievement": "crowned"
       }
     ]
+  },
+  "seasons": {
+    "firstMonth": "2026-11",
+    "lengthMonths": 1
   }
 }

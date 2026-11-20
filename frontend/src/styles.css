@@ -195,10 +195,6 @@ input[type='range'] { accent-color: var(--aurora); width: 140px; }
 .arena-box .row { flex-wrap: nowrap; }
 .field.code { flex: 1; min-width: 0; padding: 10px 12px; font-family: var(--display); letter-spacing: 0.3em; text-transform: uppercase; font-size: 16px; text-align: center; }
 .menu-error { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(255, 74, 122, 0.12); border: 1px solid rgba(255, 74, 122, 0.4); color: #ffc2d2; font-size: 13px; }
-.top-week ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; counter-reset: tw; }
-.top-week li { display: grid; grid-template-columns: 22px 1fr auto; font-size: 13.5px; counter-increment: tw; }
-.top-week li::before { content: counter(tw); color: var(--gold); font-family: var(--display); }
-.top-week .ms { font-family: var(--display); color: var(--muted); }
 .net-toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 18px; border-radius: 999px; background: var(--glass-strong); border: 1px solid var(--line); font-family: var(--display); letter-spacing: 0.06em; z-index: 4; animation: feedIn .3s ease-out; }
 .net-toast.warn { border-color: rgba(255, 210, 122, 0.5); color: var(--gold); }
 .net-toast .btn { padding: 6px 12px; }
@@ -367,3 +363,17 @@ input[type='range'] { accent-color: var(--aurora); width: 140px; }
 .skin.locked .lock { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(5, 6, 15, .85); color: var(--gold); border: 1px solid rgba(255, 196, 77, .5); }
 .skin.peek { outline: 2px dashed rgba(255, 196, 77, .7); outline-offset: 2px; }
 .award-skin span { background: linear-gradient(90deg, #c45cff, #3cf2c3); color: #05060f; }
+
+/* seasonal leaderboard */
+.season-board h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.season-name { font-size: 11px; letter-spacing: .1em; color: var(--gold); text-transform: none; }
+.season-name small { color: var(--muted); letter-spacing: .04em; }
+.board-tabs { margin: 0 0 10px; }
+.board-tabs button { font-size: 12px; }
+.board-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; counter-reset: tw; }
+.board-list li { display: grid; grid-template-columns: 22px 1fr auto; font-size: 13.5px; counter-increment: tw; }
+.board-list li::before { content: counter(tw); color: var(--gold); font-family: var(--display); }
+.board-list .ms, .board-you .ms { font-family: var(--display); color: var(--muted); }
+.board-you { display: grid; grid-template-columns: auto auto 1fr; gap: 10px; align-items: baseline; margin-top: 8px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(255, 196, 77, .4); font-size: 13.5px; }
+.board-you .ms { text-align: right; }
+.board-you b { color: var(--gold); font-family: var(--display); }
