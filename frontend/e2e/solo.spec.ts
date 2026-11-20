@@ -381,3 +381,26 @@ test('the Apex: warning, health bar, a safe bite on its tail, then it leaves', a
   await expect(bar).toBeHidden()
   await expect.poll(() => page.evaluate(() => (window as any).__toasts.join('|'))).toContain('returns to the deep') // eslint-disable-line @typescript-eslint/no-explicit-any
 })
+
+test('cosmetics: unlockable skins stay locked until earned, and earned ones can be worn offline', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'desktop flow')
+  await page.goto('/')
+  const locked = page.getByTestId('skin-12')
+  await expect(locked).toHaveAttribute('data-locked', 'true')
+  await expect(page.getByTestId('skin-0')).toHaveAttribute('aria-checked', 'true')
+  // looking at a locked skin shows what earns it, without wearing it
+  await locked.click()
+  await expect(page.getByTestId('skin-name')).toContainText('Wyrmscale')
+  await expect(page.getByTestId('skin-name')).toContainText('Reach level 10')
+  await expect(locked).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByTestId('skin-0')).toHaveAttribute('aria-checked', 'true')
+
+  // skins the server confirmed earlier are remembered for offline play
+  await page.evaluate(() => localStorage.setItem('ns.skins', JSON.stringify([12])))
+  await page.reload()
+  await expect(page.getByTestId('skin-12')).toHaveAttribute('data-locked', 'false')
+  await page.getByTestId('skin-12').click()
+  await expect(page.getByTestId('skin-12')).toHaveAttribute('aria-checked', 'true')
+  await startSolo(page)
+  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.skin)).toBe(12) // eslint-disable-line @typescript-eslint/no-explicit-any
+})

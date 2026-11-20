@@ -331,5 +331,34 @@
     "reward": 0.6,
     "slainFrac": 0.4,
     "feastRatio": 0.7
+  },
+  "cosmetics": {
+    "baseSkins": 10,
+    "unlocks": [
+      {
+        "skin": 10,
+        "level": 3
+      },
+      {
+        "skin": 11,
+        "level": 6
+      },
+      {
+        "skin": 12,
+        "level": 10
+      },
+      {
+        "skin": 13,
+        "achievement": "heavyweight"
+      },
+      {
+        "skin": 14,
+        "achievement": "survivor"
+      },
+      {
+        "skin": 15,
+        "achievement": "crowned"
+      }
+    ]
   }
 }

@@ -2,7 +2,7 @@ import { CONFIG, DT, ENERGY_BURST, MUTATIONS, PHANTOM, PHASE_DASH, REINFORCED, S
 import { Rng, wrapAngle } from './rng'
 import { TERRAIN, inside, type Disc, type Terrain } from './terrain'
 import { IdGrid, SpatialHash } from './spatial'
-import { SKINS } from './skins'
+import { BASE_SKINS, SKINS } from './skins'
 
 export interface Point {
   x: number
@@ -230,7 +230,7 @@ export class World {
       y,
       value: v,
       r: r ?? Math.min(F.maxRadius + 6, F.minRadius + v * 1.4 + this.rng.range(0, 1.5)),
-      color: color ?? this.rng.pick(SKINS).colors[0],
+      color: color ?? this.rng.pick(BASE_SKINS).colors[0],
       born: this.tick,
       kind,
     }

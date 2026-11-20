@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GameClient, type DeathInfo, type HudState, type UserSettings } from './game/client'
-import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount, type Award, type Profile } from './game/net/api'
+import { ARENA_CODE, ApiError, createArena, health, myProfile, storedAccount, syncAccount, cacheSkins, cachedSkins, type Award, type Profile } from './game/net/api'
+import { BASE_SKINS } from './game/sim/skins'
 import { AccountModal } from './ui/AccountModal'
 import { HistoryModal } from './ui/HistoryModal'
 import { ConnectionOverlay } from './ui/ConnectionOverlay'
@@ -34,6 +35,9 @@ export function App() {
   const [progress, setProgress] = useState<Profile | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [awards, setAwards] = useState<Award[]>([])
+  const [cachedOwned, setCachedOwned] = useState<number[]>(cachedSkins)
+  // base skins always; unlockables as last confirmed by the server (cached for offline play)
+  const owned = useMemo(() => new Set([...BASE_SKINS.map((s) => s.id), ...(progress?.skins ?? cachedOwned)]), [progress, cachedOwned])
 
   useEffect(() => {
     const c = new GameClient()
@@ -84,6 +88,8 @@ export function App() {
         if (!alive) return
         setProgress(p)
         if (p) {
+          cacheSkins(p.skins)
+          setCachedOwned(p.skins)
           syncAccount(p.account)
           setAccount(p.account)
         }
@@ -197,6 +203,7 @@ export function App() {
               onAccount={() => setShowAccount(true)}
               progress={progress}
               onHistory={() => setShowHistory(true)}
+              owned={owned}
             />
           )}
           {hud.net && <ConnectionOverlay net={hud.net} mode={mode} onMenu={backToMenu} />}

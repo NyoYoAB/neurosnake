@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from .cosmetics import owned_skins
 from .goals import (
     ACHIEVEMENT_BY_KEY,
     ACHIEVEMENTS,
@@ -242,18 +243,29 @@ class Database:
 
             # achievements
             have = set((await s.execute(select(Unlock.key).where(Unlock.guest_id == guest_id))).scalars())
+            skins_before = set(owned_skins(level_before, have))
             totals = {"games": g.games, "kills": g.total_kills, "level": level_info(g.xp)["level"]}
             new = sorted(earned(life_stats(r), totals) - have, key=[a.key for a in ACHIEVEMENTS].index)
             for key in new:
                 s.add(Unlock(guest_id=guest_id, key=key))
             await s.commit()
             level = level_info(g.xp)["level"]
+            skins = sorted(set(owned_skins(level, have | set(new))) - skins_before)
             return {
+                "skins": skins,
                 "missions": missions,
                 "achievements": [{"key": k, "name": ACHIEVEMENT_BY_KEY[k].name} for k in new],
                 "level": level,
                 "levelUp": level > level_before,
             }
+
+    async def owned_skins(self, guest_id: str) -> list[int]:
+        async with self.session() as s:
+            g = await s.get(Guest, guest_id)
+            if g is None:
+                return owned_skins(1, ())
+            keys = (await s.execute(select(Unlock.key).where(Unlock.guest_id == guest_id))).scalars()
+            return owned_skins(level_info(g.xp or 0)["level"], keys)
 
     async def profile(self, guest_id: str) -> dict[str, Any] | None:
         async with self.session() as s:
@@ -271,6 +283,7 @@ class Database:
             return {
                 "missions": [mission_state(m, stats) for m in daily_missions(guest_id, day)],
                 "missionsReset": seconds_to_reset(),
+                "skins": owned_skins(level_info(g.xp or 0)["level"], unlocked),
                 "achievements": [
                     {
                         "key": a.key,

@@ -69,7 +69,10 @@ def test_existing_database_gains_the_xp_columns(tmp_path):
 
     before, after = asyncio.run(go())
     assert before["games"] == 3 and before["xp"] == 0 and before["level"] == 1
-    assert after["games"] == 4 and after["xp"] == 140 and after["level"] == 2 and after["levelXp"] == 40
+    # the life's 140 XP, plus any daily mission it completed (missions depend on the player and the date)
+    bonus = sum(m["reward"] for m in after["missions"] if m["done"])
+    assert after["games"] == 4 and after["xp"] == 140 + bonus
+    assert after["level"] == level_info(140 + bonus)["level"]
     assert after["recent"][0]["xp"] == 140
 
 

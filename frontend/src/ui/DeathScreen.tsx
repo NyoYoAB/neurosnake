@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { DeathInfo } from '../game/client'
 import type { Award } from '../game/net/api'
+import { SKINS } from '../game/sim/skins'
 import { stageFor } from '../game/sim/config'
 
 interface Props {
@@ -79,6 +80,12 @@ export function DeathScreen({ info, spectating, onRespawn, onSpectate, onMenu, a
                 <li key={`m${i}${j}`} className="award award-mis">
                   <span>Mission +{m.reward} XP</span>
                   {m.title}
+                </li>
+              )),
+              ...(a.skins ?? []).map((id) => (
+                <li key={`s${i}${id}`} className="award award-skin">
+                  <span>New skin</span>
+                  {SKINS[id]?.name}
                 </li>
               )),
               ...(a.levelUp

@@ -1,3 +1,4 @@
+import { SKINS } from './sim/skins'
 import type { Award } from './net/api'
 import { Application } from 'pixi.js'
 import { Audio } from './audio'
@@ -224,6 +225,7 @@ export class GameClient {
       for (const m of a.missions) this.pushFeed(`Mission complete: ${m.title} (+${m.reward} XP)`)
       for (const x of a.achievements) this.pushFeed(`Achievement unlocked: ${x.name}`)
       if (a.levelUp) this.pushFeed(`Level up! You are now level ${a.level}`)
+      for (const id of a.skins ?? []) this.pushFeed(`New skin unlocked: ${SKINS[id]?.name ?? 'a new skin'}`)
       this.audio.evolve()
       for (const fn of this.awardListeners) fn(a)
     }

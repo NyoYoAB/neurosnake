@@ -27,7 +27,7 @@ from .security import TokenBucket, clean_name
 from .sim.bots import BotBrain, bot_think, make_brain
 from .sim.config import DT, TICK_RATE, S
 from .sim.rng import wrap_angle
-from .sim.skins import BOT_NAMES, SKIN_COUNT
+from .sim.skins import BASE_SKINS, BOT_NAMES, SKIN_COUNT
 from .sim.world import Snake, World
 
 log = logging.getLogger("neurosnake.room")
@@ -162,7 +162,7 @@ class Room:
             name = f"{rng.pick(BOT_NAMES)} {rng.int(2, 99)}"
         self.used_names.add(name)
         s = w.spawn_snake(
-            name, rng.int(0, SKIN_COUNT - 1), True, mass if mass is not None else S["startMass"] + rng.int(0, 40), rng.int(0, 4)
+            name, rng.int(0, BASE_SKINS - 1), True, mass if mass is not None else S["startMass"] + rng.int(0, 40), rng.int(0, 4)
         )
         s.shield_ticks = 0
         self.brains[s.id] = make_brain(rng)

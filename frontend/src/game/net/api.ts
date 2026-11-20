@@ -116,6 +116,8 @@ export interface Award {
   achievements: { key: string; name: string }[]
   level: number
   levelUp: boolean
+  /** skins unlocked by this life */
+  skins: number[]
 }
 
 export interface Profile {
@@ -133,6 +135,8 @@ export interface Profile {
   missions: Mission[]
   missionsReset: number
   achievements: AchievementState[]
+  /** skin ids this player may wear (decided by the server) */
+  skins: number[]
   /** username when this identity has an account */
   account: string | null
 }
@@ -195,4 +199,21 @@ export function logout(): void {
 export function syncAccount(account: string | null): void {
   if (account) localStorage.setItem(ACCOUNT_KEY, account)
   else localStorage.removeItem(ACCOUNT_KEY)
+}
+
+// ---------------- cosmetics ----------------
+const SKINS_KEY = 'ns.skins'
+
+/** Last known owned skins, so solo play offline shows what the player earned online. */
+export function cachedSkins(): number[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(SKINS_KEY) ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x)) : []
+  } catch {
+    return []
+  }
+}
+
+export function cacheSkins(ids: number[]): void {
+  localStorage.setItem(SKINS_KEY, JSON.stringify(ids))
 }
