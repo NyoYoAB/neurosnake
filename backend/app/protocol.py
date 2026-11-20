@@ -37,6 +37,8 @@ class Input(_Msg):
     x: bool = False
     #: use the held mutation
     m: bool = False
+    #: the client's tick number for this input (echoed back for client-side prediction)
+    q: int | None = Field(default=None, ge=0, le=2**31)
 
     @field_validator("a")
     @classmethod

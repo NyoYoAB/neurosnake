@@ -52,6 +52,63 @@ test('quick play: join the server arena, steer, see live ranking', async ({ page
   expect(p.tick - t0).toBeGreaterThan(10)
 })
 
+test('prediction: your own serpent turns before the server confirms it', async ({ page, isMobile }) => {
+  test.skip(!!isMobile, 'desktop flow')
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await expect(page.getByTestId('play-quick')).toBeEnabled({ timeout: 30_000 })
+  await page.getByTestId('name-input').fill('Lookahead')
+  await expect(async () => {
+    const respawn = page.getByTestId('respawn')
+    if (await respawn.isVisible()) await respawn.click()
+    else if (await page.getByTestId('play-quick').isVisible()) await page.getByTestId('play-quick').click()
+    await expect(page.getByTestId('hud')).toBeVisible({ timeout: 20_000 })
+
+    const box = (await page.getByTestId('game-canvas').boundingBox())!
+    // settle heading down (toward the centre of the screen's lower half), then flip to up
+    await page.mouse.move(box.width / 2, box.height / 2 + 250)
+    await expect.poll(async () => {
+      const q = await me(page)
+      return q.alive ? Math.abs(q.angle - Math.PI / 2) : 0
+    }, { timeout: 8_000 }).toBeLessThan(0.3)
+    const watch = page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const c = (window as any).__neurosnake
+      const t0 = performance.now()
+      const up = (a: number) => Math.abs(Math.atan2(Math.sin(a + Math.PI / 2), Math.cos(a + Math.PI / 2))) < 0.6
+      return new Promise<{ shown: number; server: number; drawn: number; lead: number }>((resolve, reject) => {
+        let shown = -1, drawn = 0, lead = 0
+        const frame = () => {
+          const net = c.net
+          const p = net?.player
+          if (!p?.alive) return reject(new Error('died'))
+          const d = net.display
+          if (d) {
+            drawn++
+            lead = Math.max(lead, Math.hypot(d.trail[0].x - p.trail[0].x, d.trail[0].y - p.trail[0].y))
+            if (shown < 0 && up(d.angle)) shown = performance.now() - t0
+          }
+          if (up(p.angle)) return resolve({ shown, server: performance.now() - t0, drawn, lead })
+          if (performance.now() - t0 > 8000) return reject(new Error('never turned'))
+          requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      })
+    })
+    await page.mouse.move(box.width / 2, box.height / 2 - 250)
+    const r = await watch
+    // the drawn serpent turned first; the server's copy followed a buffer and a round trip later
+    expect(r.drawn).toBeGreaterThan(0)
+    expect(r.shown).toBeGreaterThanOrEqual(0)
+    expect(r.shown).toBeLessThan(r.server)
+    // ahead, but by a fraction of a second of movement, not a runaway guess
+    expect(r.lead).toBeGreaterThan(0)
+    expect(r.lead).toBeLessThan(400)
+  }).toPass({ timeout: 90_000 })
+  await page.waitForTimeout(1500)
+  expect((await me(page)).online).toBe(true)
+})
+
 test('private arena: create, share the code, a friend joins, leaving removes you', async ({ browser, isMobile }) => {
   test.skip(!!isMobile, 'desktop flow')
   const a = await browser.newPage()
