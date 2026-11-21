@@ -280,9 +280,7 @@ class Database:
         """Neither side may accept more friends than the configured cap."""
         rows = (
             await s.execute(
-                select(Friend.guest_id, func.count())
-                .where(Friend.guest_id.in_((a, b)), Friend.status == "ok")
-                .group_by(Friend.guest_id)
+                select(Friend.guest_id, func.count()).where(Friend.guest_id.in_((a, b)), Friend.status == "ok").group_by(Friend.guest_id)
             )
         ).all()
         return any(count >= MAX_FRIENDS for _gid, count in rows)
