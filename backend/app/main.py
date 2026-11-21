@@ -207,7 +207,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.token:
             gid = await state.check_token(body.token)
             if gid is not None:
-                return {"token": sign_token(settings.secret, gid), "guestId": gid}
+                # Session cutoffs can be one second ahead to invalidate same-second old tokens.
+                # Never refresh a valid token into an immediately revoked one.
+                issued = max(int(time.time()), state.sessions_after.get(gid, 0))
+                return {"token": sign_token(settings.secret, gid, issued), "guestId": gid}
         if not state.guest_limiter.allow(client_ip(request)):
             raise HTTPException(429, "too many requests")
         gid = new_guest_id()
@@ -278,7 +281,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if acc is None or not ok:
             state.login_failures.allow(key)
             raise HTTPException(401, "Wrong username or password.")
-        return {"username": acc.username, "guestId": acc.guest_id, "token": sign_token(settings.secret, acc.guest_id)}
+        issued = max(int(time.time()), acc.sessions_after)
+        return {"username": acc.username, "guestId": acc.guest_id, "token": sign_token(settings.secret, acc.guest_id, issued)}
 
     @app.post("/api/account/password")
     async def change_password(body: PasswordChange, request: Request) -> dict[str, Any]:
@@ -297,7 +301,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         problem = password_problem(body.new, acc.username)
         if problem:
             raise HTTPException(422, problem)
-        now = int(time.time())
+        # Using the current second would leave other tokens issued in that second valid.
+        # Move the cutoff past the previous issuance second (and past any prior cutoff).
+        now = max(int(time.time()) + 1, acc.sessions_after + 1)
         await state.db.set_password(gid, await asyncio.to_thread(hash_password, body.new), now)
         state.sessions_after[gid] = now
         return {"token": sign_token(settings.secret, gid, now)}
@@ -466,6 +472,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if old is not None and old.outbox is not None:
             old.outbox.kick()
         skin = await state.skin_for(guest_id, hello.skin)
+        # Another connection may have taken the last slot during the database lookup.
+        if room.closed or (guest_id not in room.players and not room.has_room()):
+            await _error(ws, "room_full", "That arena is no longer available.")
+            return
+        state.rooms.leave_other_rooms(guest_id, room)
         player = room.join(guest_id, hello.name, skin, outbox, hello.vw, hello.vh, hello.cls)
         await ws.send_text(room.welcome(player))
         writer = asyncio.get_running_loop().create_task(_write(outbox, ws))

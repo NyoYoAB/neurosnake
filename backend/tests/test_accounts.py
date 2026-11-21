@@ -107,3 +107,32 @@ def test_password_change_revokes_other_sessions(client):
 
     assert client.post("/api/account/login", json={"username": name, "password": "hunter2-long"}).status_code == 401
     assert client.post("/api/account/login", json={"username": name, "password": "brand-new-pass"}).status_code == 200
+
+
+def test_password_change_revokes_same_second_tokens_and_keeps_new_sessions(client, monkeypatch):
+    # Freeze issuance time so old and new tokens would share the same second without a cutoff.
+    fixed = int(time.time())
+    with monkeypatch.context() as m:
+        m.setattr("app.main.time.time", lambda: fixed)
+        tok = guest(client)
+        name = uname()
+        gid = register(client, tok, name).json()["guestId"]
+        other_device = sign_token(SECRET, gid, fixed)
+        assert client.get("/api/me", headers=auth(other_device)).status_code == 200
+
+        changed = client.post(
+            "/api/account/password",
+            json={"current": "hunter2-long", "new": "new-secret-pass"},
+            headers=auth(tok),
+        )
+        assert changed.status_code == 200, changed.text
+        assert client.get("/api/me", headers=auth(other_device)).status_code == 401
+
+        fresh = changed.json()["token"]
+        assert client.get("/api/me", headers=auth(fresh)).status_code == 200
+        renewed = client.post("/api/guest", json={"token": fresh}).json()["token"]
+        assert client.get("/api/me", headers=auth(renewed)).status_code == 200
+
+        signed_in = client.post("/api/account/login", json={"username": name, "password": "new-secret-pass"})
+        assert signed_in.status_code == 200
+        assert client.get("/api/me", headers=auth(signed_in.json()["token"])).status_code == 200

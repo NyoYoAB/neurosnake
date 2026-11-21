@@ -95,7 +95,7 @@ def test_friends_see_where_you_play_and_can_join_you(client):
 
 
 def test_quick_play_code_picks_that_arena_over_the_busiest(monkeypatch):
-    from app.room import Room
+    from app.room import Player, Room
     from app.rooms import RoomManager
     from app.settings import Settings
 
@@ -107,6 +107,12 @@ def test_quick_play_code_picks_that_arena_over_the_busiest(monkeypatch):
             assert rooms.find_for("g1", "quick", None) is busy  # normally the busiest arena
             assert rooms.find_for("g1", "quick", quiet.code) is quiet  # following a friend
             assert rooms.find_for("g1", "quick", "NOSUCH") is busy  # stale code: normal matchmaking
+            # A reconnecting player explicitly following a friend must not be sent back
+            # to their current arena merely because it still owns their identity.
+            busy.players["g1"] = Player(guest_id="g1", name="Player", skin=0)
+            assert rooms.find_for("g1", "quick", quiet.code) is quiet
+            rooms.leave_other_rooms("g1", quiet)
+            assert "g1" not in busy.players
         finally:
             await rooms.shutdown()
 

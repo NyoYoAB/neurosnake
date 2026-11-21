@@ -67,7 +67,7 @@ class RoomManager:
                 not room.closed
                 and guest_id in room.players
                 and (mode == room.mode)
-                and (code is None or code == room.code or mode == "quick")
+                and (code is None or code.upper() == room.code)
             ):
                 return room
         if mode == "private":
@@ -89,6 +89,20 @@ class RoomManager:
                 if best is None or room.humans > best.humans:
                     best = room
         return best or self._create("quick")
+
+    def leave_other_rooms(self, guest_id: str, joining: Room) -> None:
+        """Keep one guest identity in only one arena when explicitly switching rooms."""
+        for room in self.rooms.values():
+            if room is joining:
+                continue
+            player = room.players.get(guest_id)
+            if player is None:
+                continue
+            old = player.outbox
+            room.leave(player)
+            player.outbox = None
+            if old is not None:
+                old.kick()
 
     def presence(self, guest_id: str) -> dict[str, str] | None:
         """Where this player is connected right now (mode and arena code), or None when offline."""

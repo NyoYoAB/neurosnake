@@ -2,7 +2,7 @@ import asyncio
 import datetime as dt
 import secrets
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.db import Database, Match
 from app.seasons import season, season_number
@@ -100,3 +100,42 @@ def test_your_rank_matches_your_row_when_scores_tie(tmp_path):
     board, ranks = asyncio.run(go())
     assert board == ["B", "A", "C", "D", "E"]
     assert [ranks[n.lower()] for n in board] == [1, 2, 3, 4, 5]
+
+
+def test_best_match_kills_and_tie_rank_use_same_run(tmp_path):
+    async def go():
+        db = Database(f"sqlite+aiosqlite:///{tmp_path / 'best.db'}")
+        await db.init()
+        when = dt.datetime(2026, 11, 2, tzinfo=UTC)
+
+        async def add(gid, mass, kills, minute):
+            await db.ensure_guest(gid, gid.upper())
+            await db.record_match(gid, gid.upper(), "quick", {**_life(mass), "kills": kills})
+            async with db.writing() as s:
+                match_id = (await s.execute(select(Match.id).order_by(Match.id.desc()).limit(1))).scalar_one()
+                await s.execute(update(Match).where(Match.id == match_id).values(created_at=when + dt.timedelta(minutes=minute)))
+                await s.commit()
+
+        # Player A played first, but their best score was achieved AFTER player B's tied best.
+        # The old query used A's first-ever play for tie-breaking, and displayed 50 kills from a lesser run.
+        await add("a", 100, 50, 0)
+        await add("b", 500, 3, 1)
+        await add("a", 500, 2, 2)
+        await add("c", 300, 7, 3)
+
+        board = await db.leaderboard()
+        ranks = {gid: await db.rank_of(gid) for gid in ("a", "b", "c")}
+        await db.close()
+        return board, ranks
+
+    board, ranks = asyncio.run(go())
+    assert board == [
+        {"name": "B", "mass": 500, "kills": 3},
+        {"name": "A", "mass": 500, "kills": 2},
+        {"name": "C", "mass": 300, "kills": 7},
+    ]
+    assert ranks == {
+        "a": {"rank": 2, "mass": 500},
+        "b": {"rank": 1, "mass": 500},
+        "c": {"rank": 3, "mass": 300},
+    }

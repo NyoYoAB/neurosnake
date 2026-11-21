@@ -27,6 +27,9 @@ def test_tokens_sign_verify_and_reject_forgery():
     assert verify_token("other-secret", tok) is None
     assert verify_token(SECRET, tok[:-2] + "AA") is None
     assert verify_token(SECRET, "garbage") is None
+    # Invalid Base64 lengths must not raise binascii.Error or produce HTTP 500s.
+    assert verify_token(SECRET, "a.AAAA") is None
+    assert verify_token(SECRET, "YQ.a") is None
     old = sign_token(SECRET, "0123456789abcdef", now=time.time() - 200 * 86400)
     assert verify_token(SECRET, old) is None
 
@@ -44,6 +47,13 @@ def test_room_codes():
     assert valid_room_code(code)
     assert not valid_room_code("ABC")
     assert not valid_room_code("ABCDE0")  # 0 is not in the alphabet
+
+
+def test_malformed_password_hash_is_rejected():
+    from app.security import check_password
+
+    # A damaged stored digest should fail authentication, not crash the endpoint.
+    assert check_password("password", "scrypt$16384$8$1$YWJjZA$a") is False
 
 
 # ---------------- HTTP ----------------

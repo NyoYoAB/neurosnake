@@ -10,6 +10,7 @@ See `IMPLEMENTATION_STATUS.md` for current status.
 cd frontend
 npm install
 npm run dev   # open http://localhost:5420
+# If port 5420 is busy, run: npm run dev:alternate  (http://localhost:5421)
 ```
 
 Controls: mouse to steer, hold click / Space / W to boost, E / Shift / right-click for your class ability, R for Predator Instinct, 1 / 2 / 3 to pick an evolution upgrade, F to unleash a mutation. Keyboard: A/D or arrows. Touch: drag to steer, BOOST and ability buttons.
