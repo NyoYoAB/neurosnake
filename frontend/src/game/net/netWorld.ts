@@ -120,6 +120,13 @@ export class NetWorld {
     this.byId.clear()
     for (const f of this.food.values()) this.grid.remove(f.id, f.x, f.y)
     this.food.clear()
+    this.storms = []
+    this.apex = null
+    this.youId = null
+    this.focusId = null
+    this.top = []
+    this.total = 0
+    this.rank = 0
   }
 
   /** Applies one tick; returns the events to play, plus the death report if we died. */
