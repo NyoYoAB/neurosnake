@@ -413,15 +413,45 @@ class Database:
             q = q.where(Match.created_at < until)
         return q
 
+    def _best_quick_runs(self, since: dt.datetime | None, until: dt.datetime | None):
+        """The best mass run for each player, with its OWN kills and achieved-at timestamp.
+
+        A stable match ID breaks ties when multiple matches have the same timestamp.
+        """
+        ranked = self._window(
+            select(
+                Match.guest_id,
+                Match.max_mass.label("mass"),
+                Match.kills,
+                Match.created_at.label("achieved_at"),
+                Match.id.label("match_id"),
+                func.row_number().over(
+                    partition_by=Match.guest_id,
+                    order_by=(Match.max_mass.desc(), Match.created_at.asc(), Match.id.asc()),
+                ).label("rn"),
+            ),
+            since,
+            until,
+        ).subquery()
+        return (
+            select(ranked.c.guest_id, ranked.c.mass, ranked.c.kills, ranked.c.achieved_at, ranked.c.match_id)
+            .where(ranked.c.rn == 1)
+            .subquery()
+        )
+
     async def leaderboard(
         self, since: dt.datetime | None = None, until: dt.datetime | None = None, limit: int = 20
     ) -> list[dict[str, Any]]:
-        """Best Quick Play run per player within [since, until); ties go to whoever got there first."""
+        """Best Quick Play match per player in [since, until), with kills from that same match."""
+        best = self._best_quick_runs(since, until)
         async with self.session() as s:
-            best = func.max(Match.max_mass).label("best")
-            q = self._window(select(Match.guest_id, best, func.max(Match.kills).label("kills")), since, until)
-            q = q.group_by(Match.guest_id).order_by(best.desc(), func.min(Match.created_at)).limit(limit)
-            rows = (await s.execute(q)).all()
+            rows = (
+                await s.execute(
+                    select(best.c.guest_id, best.c.mass, best.c.kills)
+                    .order_by(best.c.mass.desc(), best.c.achieved_at.asc(), best.c.match_id.asc())
+                    .limit(limit)
+                )
+            ).all()
             names = {}
             if rows:
                 gs = (await s.execute(select(Guest.id, Guest.name).where(Guest.id.in_([r[0] for r in rows])))).all()
@@ -429,20 +459,30 @@ class Database:
             return [{"name": names.get(r[0], "Serpent"), "mass": int(r[1]), "kills": int(r[2])} for r in rows]
 
     async def rank_of(self, guest_id: str, since: dt.datetime | None = None, until: dt.datetime | None = None) -> dict[str, int] | None:
-        """This player's place on that board (1 = first, ties ordered as the board orders them), or None
-        without a Quick Play run in the window."""
+        """Position of the player's best qualifying run, using the leaderboard's exact tie-breakers."""
+        best = self._best_quick_runs(since, until)
         async with self.session() as s:
-            per = (
-                self._window(
-                    select(Match.guest_id, func.max(Match.max_mass).label("best"), func.min(Match.created_at).label("first")), since, until
+            me = (
+                await s.execute(
+                    select(best.c.mass, best.c.achieved_at, best.c.match_id).where(best.c.guest_id == guest_id)
                 )
-                .group_by(Match.guest_id)
-                .subquery()
-            )
-            me = (await s.execute(select(per.c.best, per.c.first).where(per.c.guest_id == guest_id))).first()
+            ).first()
             if me is None:
                 return None
-            best, first = me
-            ahead_q = select(func.count()).select_from(per).where((per.c.best > best) | ((per.c.best == best) & (per.c.first < first)))
+            mass, achieved_at, match_id = me
+            ahead_q = (
+                select(func.count())
+                .select_from(best)
+                .where(
+                    (best.c.mass > mass)
+                    | (
+                        (best.c.mass == mass)
+                        & (
+                            (best.c.achieved_at < achieved_at)
+                            | ((best.c.achieved_at == achieved_at) & (best.c.match_id < match_id))
+                        )
+                    )
+                )
+            )
             ahead = (await s.execute(ahead_q)).scalar() or 0
-            return {"rank": int(ahead) + 1, "mass": int(best)}
+            return {"rank": int(ahead) + 1, "mass": int(mass)}
