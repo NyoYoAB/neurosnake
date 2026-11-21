@@ -110,29 +110,45 @@ export class SnakeView {
   private sample(hx: number, hy: number, length: number, spacing: number): void {
     const t = this.snake.trail
     const out = this.samples
-    out.length = 0
-    out.push({ x: hx, y: hy })
+    // Reuse point objects across frames instead of allocating a new object for every
+    // body segment at refresh rate (especially expensive for long serpents).
+    let count = 0
+    const write = (x: number, y: number): void => {
+      const p = out[count]
+      if (p) {
+        p.x = x
+        p.y = y
+      } else {
+        out.push({ x, y })
+      }
+      count++
+    }
+    write(hx, hy)
     let px = hx, py = hy
     let need = spacing
     let travelled = 0
-    for (let i = 1; i < t.length && out.length < MAX_SAMPLES; i++) {
+    for (let i = 1; i < t.length && count < MAX_SAMPLES; i++) {
       const qx = t[i].x, qy = t[i].y
       let seg = Math.hypot(qx - px, qy - py)
-      while (seg >= need && out.length < MAX_SAMPLES) {
+      while (seg >= need && count < MAX_SAMPLES) {
         const f = need / seg
         px = px + (qx - px) * f
         py = py + (qy - py) * f
         seg -= need
         travelled += need
         need = spacing
-        out.push({ x: px, y: py })
-        if (travelled >= length) return
+        write(px, py)
+        if (travelled >= length) {
+          out.length = count
+          return
+        }
       }
       need -= seg
       travelled += seg
       px = qx
       py = qy
     }
+    out.length = count
   }
 
   update(alpha: number, time: number, quality: number, lookAngle: number | null, highlight: boolean): void {
