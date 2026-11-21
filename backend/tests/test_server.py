@@ -49,6 +49,13 @@ def test_room_codes():
     assert not valid_room_code("ABCDE0")  # 0 is not in the alphabet
 
 
+def test_malformed_password_hash_is_rejected():
+    from app.security import check_password
+
+    # A damaged stored digest should fail authentication, not crash the endpoint.
+    assert check_password("password", "scrypt$16384$8$1$YWJjZA$a") is False
+
+
 # ---------------- HTTP ----------------
 def test_health_metrics_and_headers(client):
     r = client.get("/api/health")
