@@ -164,9 +164,10 @@ def check_password(password: str, stored: str) -> bool:
         if kind != "scrypt":
             return False
         got = hashlib.scrypt(password.encode(), salt=_unb64(salt), n=int(n), r=int(r), p=int(p), dklen=32)
+        expected = _unb64(digest)
     except (ValueError, TypeError, binascii.Error):
         return False
-    return hmac.compare_digest(got, _unb64(digest))
+    return hmac.compare_digest(got, expected)
 
 
 #: compared against when a username does not exist, so a miss costs as much time as a wrong password
