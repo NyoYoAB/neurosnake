@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import re
@@ -60,7 +61,7 @@ def verify_token_issued(secret: str, token: str, now: float | None = None) -> tu
         mac = _unb64(m64)
         guest_id, issued_s = payload.split(".")
         issued = int(issued_s)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, binascii.Error):
         return None
     expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()[:18]
     if not hmac.compare_digest(mac, expected):
@@ -163,7 +164,7 @@ def check_password(password: str, stored: str) -> bool:
         if kind != "scrypt":
             return False
         got = hashlib.scrypt(password.encode(), salt=_unb64(salt), n=int(n), r=int(r), p=int(p), dklen=32)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, binascii.Error):
         return False
     return hmac.compare_digest(got, _unb64(digest))
 
