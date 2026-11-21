@@ -27,6 +27,9 @@ def test_tokens_sign_verify_and_reject_forgery():
     assert verify_token("other-secret", tok) is None
     assert verify_token(SECRET, tok[:-2] + "AA") is None
     assert verify_token(SECRET, "garbage") is None
+    # Invalid Base64 lengths must not raise binascii.Error or produce HTTP 500s.
+    assert verify_token(SECRET, "a.AAAA") is None
+    assert verify_token(SECRET, "YQ.a") is None
     old = sign_token(SECRET, "0123456789abcdef", now=time.time() - 200 * 86400)
     assert verify_token(SECRET, old) is None
 
