@@ -472,6 +472,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if old is not None and old.outbox is not None:
             old.outbox.kick()
         skin = await state.skin_for(guest_id, hello.skin)
+        # Another connection may have taken the last slot during the database lookup.
+        if room.closed or (guest_id not in room.players and not room.has_room()):
+            await _error(ws, "room_full", "That arena is no longer available.")
+            return
+        state.rooms.leave_other_rooms(guest_id, room)
         player = room.join(guest_id, hello.name, skin, outbox, hello.vw, hello.vh, hello.cls)
         await ws.send_text(room.welcome(player))
         writer = asyncio.get_running_loop().create_task(_write(outbox, ws))
