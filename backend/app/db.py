@@ -425,10 +425,12 @@ class Database:
                 Match.kills,
                 Match.created_at.label("achieved_at"),
                 Match.id.label("match_id"),
-                func.row_number().over(
+                func.row_number()
+                .over(
                     partition_by=Match.guest_id,
                     order_by=(Match.max_mass.desc(), Match.created_at.asc(), Match.id.asc()),
-                ).label("rn"),
+                )
+                .label("rn"),
             ),
             since,
             until,
@@ -462,11 +464,7 @@ class Database:
         """Position of the player's best qualifying run, using the leaderboard's exact tie-breakers."""
         best = self._best_quick_runs(since, until)
         async with self.session() as s:
-            me = (
-                await s.execute(
-                    select(best.c.mass, best.c.achieved_at, best.c.match_id).where(best.c.guest_id == guest_id)
-                )
-            ).first()
+            me = (await s.execute(select(best.c.mass, best.c.achieved_at, best.c.match_id).where(best.c.guest_id == guest_id))).first()
             if me is None:
                 return None
             mass, achieved_at, match_id = me
@@ -477,10 +475,7 @@ class Database:
                     (best.c.mass > mass)
                     | (
                         (best.c.mass == mass)
-                        & (
-                            (best.c.achieved_at < achieved_at)
-                            | ((best.c.achieved_at == achieved_at) & (best.c.match_id < match_id))
-                        )
+                        & ((best.c.achieved_at < achieved_at) | ((best.c.achieved_at == achieved_at) & (best.c.match_id < match_id)))
                     )
                 )
             )
