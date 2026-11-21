@@ -70,6 +70,9 @@ export class Scene {
   private foodSprites: Sprite[] = []
   private decor: Decor[] = []
   private views = new Map<number, SnakeView>()
+  /** Reused every frame to avoid allocating/sorting a fresh snake array. */
+  private renderOrder: RSnake[] = []
+  private presentIds = new Set<number>()
   cam = { x: 0, y: 0, zoom: 1, shake: 0 }
   private time = 0
   private frame = 0
@@ -363,10 +366,14 @@ export class Scene {
     for (let i = fi; i < this.foodSprites.length; i++) this.foodSprites[i].visible = false
 
     // ---- snakes ----
-    const present = new Set<number>()
+    const present = this.presentIds
+    present.clear()
     this.headPos.clear()
-    // draw smaller snakes on top of bigger ones for readability
-    const order = [...st.snakes].filter((s) => s.alive).sort((a, b) => b.mass - a.mass)
+    // Reuse the ordering buffer; preserve the existing mass-based draw order.
+    const order = this.renderOrder
+    order.length = 0
+    for (const s of st.snakes) if (s.alive) order.push(s)
+    order.sort((a, b) => b.mass - a.mass)
     for (const s of order) {
       present.add(s.id)
       let v = this.views.get(s.id)
