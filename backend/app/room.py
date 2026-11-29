@@ -30,6 +30,7 @@ from .sim.config import DT, TICK_RATE, S
 from .sim.rng import wrap_angle
 from .sim.skins import BASE_SKINS, BOT_NAMES, SKIN_COUNT
 from .sim.world import Snake, World
+from .snapcodec import Base, encode_batch, encode_snapshot
 
 log = logging.getLogger("neurosnake.room")
 
@@ -44,15 +45,17 @@ def _r1(v: float) -> float:
 
 
 class Outbox:
-    """Bounded per-connection queue drained by a writer task."""
+    """Bounded per-connection queue drained by a writer task. Text messages are JSON; bytes
+    are binary snapshot frames."""
 
-    def __init__(self, send: Callable[[str], Awaitable[None]]) -> None:
-        self.q: asyncio.Queue[str] = asyncio.Queue(QUEUE_MAX)
+    def __init__(self, send: Callable[[str], Awaitable[None]], send_bytes: Callable[[bytes], Awaitable[None]] | None = None) -> None:
+        self.q: asyncio.Queue[str | bytes] = asyncio.Queue(QUEUE_MAX)
         self.send = send
+        self.send_bytes = send_bytes
         self.overflowed = False
         self.kick: Callable[[], object] = lambda: None
 
-    def push(self, msg: str) -> bool:
+    def push(self, msg: str | bytes) -> bool:
         try:
             self.q.put_nowait(msg)
             return True
@@ -66,15 +69,26 @@ class Outbox:
 
     async def run(self) -> None:
         while True:
-            msg = await self.q.get()
-            if self.q.empty():
-                await self.send(msg)
-                continue
-            # behind (slow link or busy server): coalesce what is queued into one JSON-array frame
-            batch = [msg]
+            batch = [await self.q.get()]
+            # behind (slow link or busy server): coalesce what is queued, one frame per run of
+            # the same kind, in order: a JSON array of texts, a batch frame of binaries
             while not self.q.empty() and len(batch) < BATCH_MAX:
                 batch.append(self.q.get_nowait())
-            await self.send("[" + ",".join(batch) + "]")
+            i = 0
+            while i < len(batch):
+                j = i + 1
+                binary = isinstance(batch[i], bytes)
+                while j < len(batch) and isinstance(batch[j], bytes) == binary:
+                    j += 1
+                run = batch[i:j]
+                if binary:
+                    assert self.send_bytes is not None
+                    frames = [m for m in run if isinstance(m, bytes)]
+                    await self.send_bytes(frames[0] if len(frames) == 1 else encode_batch(frames))
+                else:
+                    texts = [m for m in run if isinstance(m, str)]
+                    await self.send(texts[0] if len(texts) == 1 else "[" + ",".join(texts) + "]")
+                i = j
 
 
 @dataclass(eq=False)
@@ -97,6 +111,9 @@ class Player:
     input_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(40, 80))
     spawn_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(1, 3))
     abuse: int = 0
+    #: snapshots as binary frames, and what this client last received of each serpent there
+    binary: bool = False
+    qbase: Base = field(default_factory=dict)
     #: the client tick of the last input applied (-1: none since this snake spawned or the
     #: client connected), and the world tick when it arrived
     input_q: int = -1
@@ -196,6 +213,7 @@ class Room:
         p.vw, p.vh = vw, vh
         p.known_snakes.clear()
         p.known_food.clear()
+        p.qbase.clear()
         p.full = True
         p.input_q = -1  # a new connection restarts the client's tick clock
         self.empty_since = None
@@ -400,6 +418,7 @@ class Room:
             p.outbox.overflowed = False
             p.known_snakes.clear()
             p.known_food.clear()
+            p.qbase.clear()
             p.full = True
         focus = self._focus(p)
         if focus is not None:
@@ -517,7 +536,10 @@ class Room:
             msg["lb"] = lb_top
             msg["tot"] = len(lb)
             msg["rk"] = lb.index(me) + 1 if me is not None and me.alive and me in lb else 0
-        p.outbox.push(json.dumps(msg, separators=(",", ":")))
+        if p.binary:
+            p.outbox.push(encode_snapshot(msg, p.qbase))
+        else:
+            p.outbox.push(json.dumps(msg, separators=(",", ":")))
 
     def welcome(self, p: Player) -> str:
         return json.dumps(

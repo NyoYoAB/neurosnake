@@ -1,8 +1,11 @@
 """Load test: N simulated players connect to a running server, steer randomly and boost.
 
-    python loadtest.py --url http://127.0.0.1:8000 --players 60 --seconds 30
+    python loadtest.py --url http://127.0.0.1:8000 --players 60 --seconds 30 [--binary]
 
 Reports snapshots received per client, payload sizes, and the server's own tick time (/metrics).
+``--binary`` asks for binary snapshots like the browser does. Payload sizes are as received
+(after the WebSocket's own decompression); ``deflated`` estimates the bytes on the wire with a
+per-connection deflate stream, as permessage-deflate sends them.
 """
 
 from __future__ import annotations
@@ -14,8 +17,11 @@ import random
 import statistics
 import time
 import urllib.request
+import zlib
 
 import websockets
+
+from app.snapcodec import decode_frames, decode_snapshot
 
 
 def http_json(url: str, body: dict | None = None) -> dict:
@@ -25,11 +31,16 @@ def http_json(url: str, body: dict | None = None) -> dict:
         return json.loads(r.read())
 
 
-async def player(i: int, base: str, seconds: float, stats: dict) -> None:
+async def player(i: int, base: str, seconds: float, stats: dict, binary: bool) -> None:
     token = (await asyncio.to_thread(http_json, f"{base}/api/guest", {"name": f"load{i}"}))["token"]
     ws_url = base.replace("http", "ws", 1) + "/ws"
     async with websockets.connect(ws_url, origin=None, max_size=2**22) as ws:
-        await ws.send(json.dumps({"t": "hello", "token": token, "name": f"Load{i}", "skin": i % 10}))
+        hello = {"t": "hello", "token": token, "name": f"Load{i}", "skin": i % 10}
+        if binary:
+            hello["bin"] = 1
+        await ws.send(json.dumps(hello))
+        known: dict = {}
+        wire = zlib.compressobj(6, zlib.DEFLATED, -15)
         end = time.monotonic() + seconds
         angle = random.uniform(-3, 3)
         last_in = 0.0
@@ -39,8 +50,13 @@ async def player(i: int, base: str, seconds: float, stats: dict) -> None:
             except TimeoutError:
                 stats["stalls"] += 1
                 continue
-            stats["bytes"].append(len(raw))
-            parsed = json.loads(raw)
+            payload = raw if isinstance(raw, bytes) else raw.encode()
+            stats["bytes"].append(len(payload))
+            stats["deflated"] += len(wire.compress(payload) + wire.flush(zlib.Z_SYNC_FLUSH)) - 4
+            if isinstance(raw, bytes):
+                parsed = [decode_snapshot(f, known) for f in decode_frames(raw)]
+            else:
+                parsed = json.loads(raw)
             for m in parsed if isinstance(parsed, list) else [parsed]:
                 handle = m.get("t") == "s"
                 if not handle:
@@ -62,10 +78,11 @@ async def main() -> None:
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--players", type=int, default=40)
     ap.add_argument("--seconds", type=float, default=20)
+    ap.add_argument("--binary", action="store_true", help="binary snapshots, as the browser asks for")
     a = ap.parse_args()
-    stats = {"snaps": 0, "deaths": 0, "stalls": 0, "bytes": []}
+    stats = {"snaps": 0, "deaths": 0, "stalls": 0, "bytes": [], "deflated": 0}
     t0 = time.monotonic()
-    results = await asyncio.gather(*(player(i, a.url, a.seconds, stats) for i in range(a.players)), return_exceptions=True)
+    results = await asyncio.gather(*(player(i, a.url, a.seconds, stats, a.binary) for i in range(a.players)), return_exceptions=True)
     elapsed = time.monotonic() - t0
     errors = [r for r in results if isinstance(r, Exception)]
     metrics = urllib.request.urlopen(f"{a.url}/metrics", timeout=5).read().decode()  # noqa: S310
@@ -79,7 +96,9 @@ async def main() -> None:
                 "snapshots_per_client_per_s": round(stats["snaps"] / max(1, a.players - len(errors)) / elapsed, 1),
                 "median_msg_bytes": int(statistics.median(b)) if b else 0,
                 "p95_msg_bytes": int(sorted(b)[int(len(b) * 0.95)]) if b else 0,
-                "kbit_per_client": round(sum(b) * 8 / 1000 / elapsed / max(1, a.players), 1),
+                "format": "binary" if a.binary else "json",
+                "kbit_per_client": round(sum(b) * 8 / 1000 / elapsed / max(1, a.players - len(errors)), 1),
+                "kbit_per_client_deflated": round(stats["deflated"] * 8 / 1000 / elapsed / max(1, a.players - len(errors)), 1),
                 "deaths": stats["deaths"],
                 "stalls": stats["stalls"],
                 "room_tick_ms": ticks,

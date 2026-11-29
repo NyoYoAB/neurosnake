@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import fixture from '../../../../shared/fixtures/snapshots.json'
 import { NetSession } from './netSession'
 
 class FakeSocket {
@@ -7,15 +8,21 @@ class FakeSocket {
 
   readyState = 0
   onopen: (() => void) | null = null
-  onmessage: ((event: { data: string }) => void) | null = null
+  onmessage: ((event: { data: string | ArrayBuffer }) => void) | null = null
+  binaryType = 'blob'
+  sent: string[] = []
+  closed: number | null = null
   onclose: ((event: { code: number }) => void) | null = null
 
   constructor(_url: string) {
     FakeSocket.instances.push(this)
   }
 
-  send(_message: string): void {}
-  close(): void {
+  send(message: string): void {
+    this.sent.push(message)
+  }
+  close(code = 1000): void {
+    this.closed = code
     this.readyState = 3
   }
 
@@ -87,5 +94,38 @@ describe('NetSession connection lifecycle', () => {
     await expect(net.connect()).resolves.toBeUndefined()
     expect(net.status).toBe('closed')
     expect(net.error).toContain('unavailable')
+  })
+
+  it('asks for binary snapshots and plays them like JSON ones', async () => {
+    mockConnection()
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const net = session()
+    await net.connect()
+    const ws = FakeSocket.instances[0]
+    ws.welcome()
+    expect(ws.binaryType).toBe('arraybuffer')
+    expect(JSON.parse(ws.sent[0])).toMatchObject({ t: 'hello', bin: 1 })
+
+    const bin = Uint8Array.from(atob(fixture.bin), (c) => c.charCodeAt(0))
+    ws.onmessage?.({ data: bin.buffer })
+    net.update(0.05 * fixture.expected.length, null)
+    expect(net.world.tick).toBeGreaterThanOrEqual(fixture.expected[0].k)
+    expect(net.world.snakes.length).toBeGreaterThan(5)
+    expect(ws.closed).toBeNull()
+    net.close()
+  })
+
+  it('reconnects when a binary frame cannot be read', async () => {
+    mockConnection()
+    vi.stubGlobal('WebSocket', FakeSocket)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const net = session()
+    await net.connect()
+    const ws = FakeSocket.instances[0]
+    ws.welcome()
+    // a head change for a serpent this connection never received
+    ws.onmessage?.({ data: new Uint8Array([1, 0, 5, 0, 1, 9, 0, 2, 2, 0, 0]).buffer })
+    expect(ws.closed).toBe(3000)
+    net.close()
   })
 })

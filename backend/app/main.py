@@ -469,7 +469,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await _error(ws, e.code, e.message)
             return
 
-        outbox = Outbox(ws.send_text)
+        outbox = Outbox(ws.send_text, ws.send_bytes)
         outbox.kick = lambda: asyncio.get_running_loop().create_task(_kick(ws))
         old = room.players.get(guest_id)
         if old is not None and old.outbox is not None:
@@ -481,6 +481,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         state.rooms.leave_other_rooms(guest_id, room)
         player = room.join(guest_id, hello.name, skin, outbox, hello.vw, hello.vh, hello.cls)
+        player.binary = hello.bin == 1
         await ws.send_text(room.welcome(player))
         writer = asyncio.get_running_loop().create_task(_write(outbox, ws))
         left = False
