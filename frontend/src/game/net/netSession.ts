@@ -4,6 +4,7 @@ import { guestToken, wsUrl } from './api'
 import type { Award } from './api'
 import { NetWorld, type DeadInfo, type Snapshot } from './netWorld'
 import { MAX_PREDICT, Predictor, type Ahead, type Steer } from './predict'
+import { SnapDecoder, decodeFrames } from './snapcodec'
 
 export type NetStatus = 'connecting' | 'live' | 'reconnecting' | 'closed'
 
@@ -94,6 +95,9 @@ export class NetSession {
       return
     }
     this.ws = ws
+    // snapshots come as binary frames; each connection starts from a full resync
+    ws.binaryType = 'arraybuffer'
+    const decoder = new SnapDecoder()
     ws.onopen = () => {
       const v = this.opts.view()
       ws.send(
@@ -108,10 +112,14 @@ export class NetSession {
           code: this.opts.code,
           vw: clampView(v.vw),
           vh: clampView(v.vh),
+          bin: 1,
         }),
       )
     }
-    ws.onmessage = (ev) => this.onMessage(ev.data as string)
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === 'string') this.onMessage(ev.data)
+      else this.onBinary(ws, decoder, new Uint8Array(ev.data as ArrayBuffer))
+    }
     ws.onclose = (ev) => {
       if (this.ws !== ws) return
       this.ws = null
@@ -140,6 +148,17 @@ export class NetSession {
     // the server coalesces queued messages into an array when it is behind
     if (Array.isArray(parsed)) for (const m of parsed) this.handle(m)
     else this.handle(parsed)
+  }
+
+  private onBinary(ws: WebSocket, decoder: SnapDecoder, data: Uint8Array): void {
+    try {
+      for (const frame of decodeFrames(data)) this.handle(decoder.decode(frame) as unknown as Msg)
+    } catch (e) {
+      // a frame we cannot read leaves our copy of the arena out of step: reconnect, which
+      // starts again from a full snapshot
+      console.warn('NeuroSnake: unreadable snapshot, reconnecting', e)
+      ws.close(3000, 'bad snapshot')
+    }
   }
 
   private handle(m: Msg): void {

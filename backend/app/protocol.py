@@ -27,6 +27,8 @@ class Hello(_Msg):
     vh: float = Field(default=900, ge=200, le=4000)
     #: protocol version the client speaks
     v: int = 1
+    #: 1: send snapshots as binary frames (see snapcodec.py)
+    bin: int = Field(default=0, ge=0, le=1)
 
 
 class Input(_Msg):

@@ -31,6 +31,9 @@ test('quick play: join the server arena, steer, see live ranking', async ({ page
   await page.goto('/')
   await expect(page.getByTestId('play-quick')).toBeEnabled()
   await page.getByTestId('name-input').fill('Netrunner')
+  // snapshots arrive as binary frames; control messages (welcome, pong) stay JSON text
+  const frames = { binary: 0, text: 0 }
+  page.on('websocket', (ws) => ws.on('framereceived', (fr) => (typeof fr.payload === 'string' ? frames.text++ : frames.binary++)))
   await page.getByTestId('play-quick').click()
   await expect(page.getByTestId('hud')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('net-info')).toContainText('ms')
@@ -50,6 +53,8 @@ test('quick play: join the server arena, steer, see live ranking', async ({ page
   // server ticks keep streaming (20 Hz). Not a benchmark: a loaded test machine delivers fewer per wall-clock
   // second, while the server's own step costs about 3 ms of its 50 ms budget
   expect(p.tick - t0).toBeGreaterThan(10)
+  expect(frames.binary).toBeGreaterThan(20)
+  expect(frames.text).toBeGreaterThan(0)
 })
 
 test('prediction: your own serpent turns before the server confirms it', async ({ page, isMobile }) => {
