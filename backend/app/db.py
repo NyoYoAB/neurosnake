@@ -275,6 +275,16 @@ class Database:
             }
 
     # ---------- friends ----------
+    @staticmethod
+    async def _friends_full(s: AsyncSession, a: str, b: str) -> bool:
+        """Neither side may accept more friends than the configured cap."""
+        rows = (
+            await s.execute(
+                select(Friend.guest_id, func.count()).where(Friend.guest_id.in_((a, b)), Friend.status == "ok").group_by(Friend.guest_id)
+            )
+        ).all()
+        return any(count >= MAX_FRIENDS for _gid, count in rows)
+
     async def friend_request(self, me: str, username: str) -> str:
         """Asks ``username`` to be friends. Returns 'sent', 'accepted' (they had asked first), or an error code:
         'not_found', 'self', 'already', 'pending', 'limit'."""
@@ -287,6 +297,8 @@ class Database:
             mine = await s.get(Friend, (me, other.guest_id))
             if mine is not None:
                 if mine.status == "in":  # they asked first: this is a yes
+                    if await self._friends_full(s, me, other.guest_id):
+                        return "limit"
                     mine.status = "ok"
                     theirs = await s.get(Friend, (other.guest_id, me))
                     if theirs is not None:
@@ -307,7 +319,7 @@ class Database:
             await s.commit()
             return "sent"
 
-    async def friend_accept(self, me: str, username: str) -> bool:
+    async def friend_accept(self, me: str, username: str) -> bool | str:
         async with self.writing() as s:
             other = (await s.execute(select(Account).where(Account.username_key == username.lower()))).scalar_one_or_none()
             if other is None:
@@ -316,6 +328,8 @@ class Database:
             theirs = await s.get(Friend, (other.guest_id, me))
             if mine is None or theirs is None or mine.status != "in":
                 return False
+            if await self._friends_full(s, me, other.guest_id):
+                return "limit"
             mine.status = theirs.status = "ok"
             await s.commit()
             return True
@@ -425,10 +439,12 @@ class Database:
                 Match.kills,
                 Match.created_at.label("achieved_at"),
                 Match.id.label("match_id"),
-                func.row_number().over(
+                func.row_number()
+                .over(
                     partition_by=Match.guest_id,
                     order_by=(Match.max_mass.desc(), Match.created_at.asc(), Match.id.asc()),
-                ).label("rn"),
+                )
+                .label("rn"),
             ),
             since,
             until,
@@ -462,11 +478,7 @@ class Database:
         """Position of the player's best qualifying run, using the leaderboard's exact tie-breakers."""
         best = self._best_quick_runs(since, until)
         async with self.session() as s:
-            me = (
-                await s.execute(
-                    select(best.c.mass, best.c.achieved_at, best.c.match_id).where(best.c.guest_id == guest_id)
-                )
-            ).first()
+            me = (await s.execute(select(best.c.mass, best.c.achieved_at, best.c.match_id).where(best.c.guest_id == guest_id))).first()
             if me is None:
                 return None
             mass, achieved_at, match_id = me
@@ -477,10 +489,7 @@ class Database:
                     (best.c.mass > mass)
                     | (
                         (best.c.mass == mass)
-                        & (
-                            (best.c.achieved_at < achieved_at)
-                            | ((best.c.achieved_at == achieved_at) & (best.c.match_id < match_id))
-                        )
+                        & ((best.c.achieved_at < achieved_at) | ((best.c.achieved_at == achieved_at) & (best.c.match_id < match_id)))
                     )
                 )
             )

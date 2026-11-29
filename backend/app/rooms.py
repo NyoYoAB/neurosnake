@@ -63,12 +63,7 @@ class RoomManager:
     def find_for(self, guest_id: str, mode: str, code: str | None) -> Room:
         # a reconnecting guest goes back to the room that still holds their snake
         for room in self.rooms.values():
-            if (
-                not room.closed
-                and guest_id in room.players
-                and (mode == room.mode)
-                and (code is None or code.upper() == room.code)
-            ):
+            if not room.closed and guest_id in room.players and (mode == room.mode) and (code is None or code.upper() == room.code):
                 return room
         if mode == "private":
             room = self.rooms.get((code or "").upper())

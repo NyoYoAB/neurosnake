@@ -351,7 +351,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/friends/accept")
     async def friends_accept(body: FriendName, request: Request) -> dict[str, bool]:
         gid = await account_of(request)
-        if not await state.db.friend_accept(gid, body.username):
+        result = await state.db.friend_accept(gid, body.username)
+        if result == "limit":
+            raise HTTPException(409, "Friend list full (100 friends).")
+        if not result:
             raise HTTPException(404, "No request from that player.")
         return {"ok": True}
 

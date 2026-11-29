@@ -367,10 +367,19 @@ test('the Apex: warning, health bar, a safe bite on its tail, then it leaves', a
     me.prevX = p.x
     me.prevY = p.y
     me.angle = me.targetAngle = ang
+    // Observe the precise tick of our bite. Remaining in the Apex's body after
+    // that tick can legitimately kill the player; that is not an unsafe bite.
+    const step = s.world.step.bind(s.world)
+    s.world.step = () => {
+      step()
+      if (s.world.events.some((e: { type: string; id?: number }) => e.type === 'bite' && e.id === me.id)) {
+        ;(window as any).__apexBite = { alive: me.alive, mass: a.mass }
+      }
+    }
     return a.mass
   })
-  await expect.poll(() => page.evaluate(() => (window as any).__neurosnake.session.world.apex.mass)).toBeLessThan(before) // eslint-disable-line @typescript-eslint/no-explicit-any
-  expect(await page.evaluate(() => (window as any).__neurosnake.session.player.alive)).toBe(true) // eslint-disable-line @typescript-eslint/no-explicit-any
+  await expect.poll(() => page.evaluate(() => (window as any).__apexBite?.alive)).toBe(true) // eslint-disable-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__apexBite.mass)).toBeLessThan(before) // eslint-disable-line @typescript-eslint/no-explicit-any
 
   // time is up: it returns to the deep
   await page.evaluate(() => {

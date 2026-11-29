@@ -70,6 +70,20 @@ def test_pending_requests_are_capped(client, monkeypatch):
     assert r.status_code == 409 and "full" in r.json()["detail"]
 
 
+def test_accepting_requests_cannot_exceed_friend_capacity(client, monkeypatch):
+    monkeypatch.setattr(dbmod, "MAX_FRIENDS", 1)
+    a, an = account(client)
+    b, bn = account(client)
+    c, cn = account(client)
+    assert post(client, b, "request", an).status_code == 200
+    assert post(client, c, "request", an).status_code == 200
+    assert post(client, a, "accept", bn).status_code == 200
+    assert post(client, a, "accept", cn).status_code == 409
+    # Reciprocal requests also auto-accept; they must honor the same limit.
+    assert post(client, a, "request", cn).status_code == 409
+    assert lists(client, a)[0]["friends"] == [bn]
+
+
 def test_friends_see_where_you_play_and_can_join_you(client):
     a, an = account(client)
     b, bn = account(client)

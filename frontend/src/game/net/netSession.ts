@@ -53,6 +53,7 @@ export class NetSession {
   private started = false
   private acc = 0
   private retries = 0
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
   private everLive = false
   private closedByUs = false
   private lastSent = { a: 99, b: false, t: 0 }
@@ -72,6 +73,11 @@ export class NetSession {
   }
 
   async connect(): Promise<void> {
+    if (this.closedByUs) return
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
     this.setStatus(this.everLive ? 'reconnecting' : 'connecting')
     try {
       this.token = await guestToken(this.opts.name)
@@ -80,7 +86,13 @@ export class NetSession {
       return
     }
     if (this.closedByUs) return
-    const ws = new WebSocket(wsUrl())
+    let ws: WebSocket
+    try {
+      ws = new WebSocket(wsUrl())
+    } catch (e) {
+      this.fail(e instanceof Error ? `Could not open game connection (${e.message})` : 'Could not open game connection')
+      return
+    }
     this.ws = ws
     ws.onopen = () => {
       const v = this.opts.view()
@@ -108,7 +120,10 @@ export class NetSession {
       const fatal = ev.code >= 4000 && ev.code <= 4099 && ev.code !== 4029
       if (!fatal && this.everLive && this.retries < RETRY_MS.length) {
         this.setStatus('reconnecting')
-        setTimeout(() => void this.connect(), RETRY_MS[this.retries++])
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null
+          if (!this.closedByUs) void this.connect()
+        }, RETRY_MS[this.retries++])
       } else {
         this.fail(this.error ?? (this.everLive ? 'Connection lost' : 'Could not join the arena'))
       }
@@ -138,6 +153,7 @@ export class NetSession {
       this.buffer.push(snap)
     } else if (m.t === 'welcome') {
       this.room = m.room as string
+      this.error = null
       this.everLive = true
       this.retries = 0
       this.setStatus('live')
@@ -173,6 +189,10 @@ export class NetSession {
 
   close(): void {
     this.closedByUs = true
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
     if (this.ws) {
       this.send({ t: 'leave' })
       this.ws.close(1000)

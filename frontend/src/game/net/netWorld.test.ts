@@ -87,8 +87,13 @@ describe('NetWorld', () => {
     const net = new NetWorld()
     net.apply({ t: 's', k: 1, sn: [], you: null, fo: null, fa: [[1, 0, 0, 5, 1, 0xffffff, 0, 0]] })
     expect(net.food.size).toBe(1)
+    net.apply({ t: 's', k: 1, sn: [], you: null, fo: null, lb: [[5, 'Old', 100, 1]], tot: 10, rk: 4, ax: [9, 0, 0, 1, 200] })
     net.apply({ t: 's', k: 2, sn: [], you: null, fo: null, full: 1 })
     expect(net.food.size).toBe(0)
+    expect(net.top).toEqual([])
+    expect(net.rank).toBe(0)
+    expect(net.total).toBe(0)
+    expect(net.apex).toBeNull()
   })
 
   it('reports leaderboard and rank from the server', () => {
