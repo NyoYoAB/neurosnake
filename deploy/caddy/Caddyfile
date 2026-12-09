@@ -1,0 +1,9 @@
+# HTTPS front for the game: docker compose --profile https up -d
+# Caddy gets and renews a free Let's Encrypt certificate for NS_DOMAIN by itself.
+# Ports 80 and 443 must be open to the internet (see deploy/FREE_VM.md).
+# reverse_proxy passes WebSocket upgrades (/ws) through without extra config, and it
+# replaces any X-Forwarded-For sent by the client with the real client address, so
+# NS_TRUST_PROXY=true is safe as long as the game port itself is not public.
+{$NS_DOMAIN} {
+	reverse_proxy game:8000
+}

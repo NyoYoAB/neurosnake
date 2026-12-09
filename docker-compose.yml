@@ -3,11 +3,15 @@
 #   docker compose up --build
 # Optional monitoring (Prometheus + Grafana on 127.0.0.1:3000); also set NS_METRICS_TOKEN and GRAFANA_ADMIN_PASSWORD:
 #   docker compose --profile monitoring up -d --build
+# Optional HTTPS on your own server (Caddy, free automatic certificates); set NS_DOMAIN,
+# NS_BIND=127.0.0.1 and NS_TRUST_PROXY=true (see deploy/FREE_VM.md):
+#   docker compose --profile https up -d --build
 services:
   game:
     build: .
     ports:
-      - "${NS_PORT:-8000}:8000"
+      # NS_BIND=127.0.0.1 keeps the game port off the internet when Caddy is in front
+      - "${NS_BIND:-0.0.0.0}:${NS_PORT:-8000}:8000"
     environment:
       NS_SECRET: ${NS_SECRET:?set NS_SECRET in .env}
       NS_DATABASE_URL: postgresql+asyncpg://neurosnake:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/neurosnake
@@ -36,6 +40,33 @@ services:
       interval: 5s
       retries: 10
     restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10-alpine
+    profiles: [https]
+    # refuse to start without a domain, instead of asking Let's Encrypt for nothing
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        [ -n "$$NS_DOMAIN" ] || { echo 'Set NS_DOMAIN in .env for the https profile' >&2; exit 1; };
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      NS_DOMAIN: ${NS_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # certificates live here: keep the volume, or Let's Encrypt rate limits can bite
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      game:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
 
   prometheus:
     image: prom/prometheus:v3.16.0
@@ -105,3 +136,5 @@ volumes:
   pgdata:
   promdata:
   grafanadata:
+  caddydata:
+  caddyconfig:
