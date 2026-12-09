@@ -12,3 +12,4 @@ frontend/ios
 .github
 .env
 *.md
+backups

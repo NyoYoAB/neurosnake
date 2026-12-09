@@ -43,7 +43,9 @@ cp .env.example .env        # set NS_SECRET, POSTGRES_PASSWORD, NS_ALLOWED_ORIGI
 docker compose up -d --build
 ```
 
-Put a TLS reverse proxy in front (WebSockets must pass through to `/ws`) and set `NS_TRUST_PROXY=true`. Monitoring: `/api/health`, and Prometheus `/metrics` with `NS_METRICS_TOKEN` (off in production without it). `docker compose --profile monitoring up -d` adds Prometheus and Grafana with a ready dashboard and alert rules. Grafana listens on 127.0.0.1:3000 only (`ssh -L 3000:localhost:3000 your-server`); sign in as `admin` with `GRAFANA_ADMIN_PASSWORD`. Load test: `python backend/loadtest.py --url https://your-host --players 24 --binary` (`--binary` receives snapshots the way browsers do; leave it out for the JSON format).
+**Free hosting, step by step:** [`deploy/FREE_VM.md`](deploy/FREE_VM.md) (Oracle Cloud Always Free VM, free DuckDNS name, automatic HTTPS, daily backups).
+
+HTTPS: set `NS_DOMAIN`, `NS_TRUST_PROXY=true` and `NS_BIND=127.0.0.1` in `.env`, then `docker compose --profile https up -d --build`. Caddy gets a free certificate and passes WebSockets through to `/ws`. With another TLS proxy, keep the game port private when `NS_TRUST_PROXY=true`. Backups: `./deploy/backup.sh` (run it daily from cron; restore command in the script). Monitoring: `/api/health`, and Prometheus `/metrics` with `NS_METRICS_TOKEN` (off in production without it). `docker compose --profile monitoring up -d` adds Prometheus and Grafana with a ready dashboard and alert rules. Grafana listens on 127.0.0.1:3000 only (`ssh -L 3000:localhost:3000 your-server`); sign in as `admin` with `GRAFANA_ADMIN_PASSWORD`. Load test: `python backend/loadtest.py --url https://your-host --players 24 --binary` (`--binary` receives snapshots the way browsers do; leave it out for the JSON format).
 
 ## iOS app
 

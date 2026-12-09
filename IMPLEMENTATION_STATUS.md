@@ -349,6 +349,8 @@ A shared arena event: every 4–5.5 minutes (the first after 2.5–3.5 minutes) 
   - The alert-rule unit tests pass under `promtool`.
   - With the monitoring profile started: the token is required; Prometheus's config is valid and it scrapes the game (target up) and loaded the rules.
   - In Grafana: its datasource is healthy, it has the dashboard, and a query through it works. Anonymous requests are refused. The backend job also runs the server tests against a PostgreSQL service. A separate `iOS build` workflow (macOS runner, only when the native shell changes or on demand) compiles the app for the simulator without signing.
+  - Since US-17: a backup is made with `deploy/backup.sh`, contains table data, restores into the running stack, and old backups are pruned; the `https` profile renders with the game port on 127.0.0.1, the Caddyfile validates, and Caddy refuses to start without `NS_DOMAIN`.
+- **HTTPS and backups for a free VM (US-17):** an optional `https` compose profile adds Caddy, which gets and renews a free Let's Encrypt certificate for `NS_DOMAIN` and proxies HTTP and WebSockets to the game. `NS_BIND=127.0.0.1` keeps the game port private, so `NS_TRUST_PROXY=true` cannot be abused with a forged `X-Forwarded-For`. `deploy/backup.sh` writes a compressed `pg_dump` (checked with `pg_restore --list` before it is kept) and keeps 14 days; run it from cron. `deploy/FREE_VM.md` walks through an Oracle Cloud Always Free VM with a DuckDNS name at no cost.
 - **Load test** (`backend/loadtest.py`, measured on this Windows laptop with the generator on the same machine): **24 players in one room plus bots: 17.7 ms per tick (budget 50 ms), about 94 kbit/s per player, no stalls.** (That was JSON; since US-16 the browser receives binary snapshots: about 45 kbit/s of payload per player, see US-16.) **72 players in one process (3 rooms): delivery drops to about 13–14 snapshots/s.** The process is CPU-bound, so one process should host about one full room until rooms are spread across processes (see Pending). When a client falls behind, its queued messages are coalesced into one frame.
 
 ## Test evidence (run locally on 2026-11-18/19, Windows 11, Node 22.23, Python 3.14)
@@ -386,7 +388,7 @@ E2E coverage, online: Quick Play join, server-side steering, ticks streaming; Pr
 | 3 | Done: classes, evolution choices, Predator Instinct, energy storms, rare mutations. Possible later: Territory Control, Revenge and Rivalry | done |
 | 4 | Biome terrain (US-06) and the Apex creature event (US-07) done; more creature art, mobile tuning | mostly done |
 | 5 | Accounts (US-08), XP, levels and match history (US-09), missions and achievements (US-10), cosmetics (US-11), seasonal leaderboards (US-12), friends (US-13) | done |
-| 6 | Dashboards and alerts for /metrics (US-14) done. Hosting and domain/TLS, App Store submission (Apple developer account, signing), alert delivery | needs owner accounts |
+| 6 | Dashboards and alerts for /metrics (US-14) and HTTPS plus backups for a self-hosted VM (US-17) done. Creating the hosting account and domain, App Store submission (Apple developer account, signing), alert delivery | needs owner accounts |
 
 ## Blockers
 

@@ -15,3 +15,5 @@ playwright-report/
 .ruff_cache/
 coverage/
 *.tsbuildinfo
+# database backups (deploy/backup.sh)
+backups/

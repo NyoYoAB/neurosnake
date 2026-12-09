@@ -63,6 +63,37 @@ jobs:
           curl -fsS "http://localhost:8000/api/leaderboard?period=all" | grep -q entries
           # production without NS_METRICS_TOKEN: metrics are not served
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/metrics)" = 404
+      - name: Database backup and restore (deploy/backup.sh)
+        env:
+          NS_SECRET: ci-only-secret
+          POSTGRES_PASSWORD: ci-only-password
+        run: |
+          set -e
+          KEEP_DAYS=1 ./deploy/backup.sh
+          dump=$(ls backups/neurosnake-*.dump | head -1)
+          test -s "$dump"
+          # the guest created by the smoke test is in the dump, and restoring it works
+          docker compose exec -T db pg_restore --list < "$dump" | grep -q 'TABLE DATA'
+          docker compose exec -T db pg_restore -U neurosnake -d neurosnake --clean --if-exists < "$dump"
+          curl -fsS http://localhost:8000/api/health | grep '"ok":true'
+          # old backups are pruned
+          touch -d '3 days ago' backups/neurosnake-20000101-000000.dump
+          KEEP_DAYS=1 ./deploy/backup.sh
+          test ! -e backups/neurosnake-20000101-000000.dump
+      - name: HTTPS profile (Caddy) configuration
+        env:
+          NS_SECRET: ci-only-secret
+          POSTGRES_PASSWORD: ci-only-password
+          NS_DOMAIN: play.example.com
+          NS_BIND: 127.0.0.1
+        run: |
+          set -e
+          docker compose --profile https config --quiet
+          docker compose --profile https config | grep -q 'host_ip: 127.0.0.1'
+          docker run --rm -e NS_DOMAIN -v "$PWD/deploy/caddy:/etc/caddy:ro" caddy:2.10-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          # without a domain the proxy refuses to start
+          NS_DOMAIN= docker compose --profile https run --rm --no-deps caddy && exit 1 || true
       - name: Start the monitoring profile (Prometheus + Grafana)
         run: docker compose --profile monitoring up -d --build --wait
         env:
